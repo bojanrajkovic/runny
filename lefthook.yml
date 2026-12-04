@@ -20,7 +20,7 @@ pre-commit:
 commit-msg:
   commands:
     commitlint:
-      run: mise x -- npx --no-install commitlint --edit {1}
+      run: mise x -- pnpm exec commitlint --edit {1}
 
 # Both pre-push commands exclude //apps/Runny/... so the hook behaves the same
 # on every host runny is developed on. The app needs a full-Xcode darwin host,

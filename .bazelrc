@@ -1,6 +1,11 @@
 # Pick up host-OS-specific config lines (build:linux / build:macos) automatically.
 common --enable_platform_specific_config
 
+# Nothing here targets Android, but a transitive rules_android fetches any SDK
+# named by ANDROID_HOME and fails the build if it has no APIs (as on the
+# Renovate runner). Hide the variable from repository rules.
+common --repo_env==ANDROID_HOME
+
 # Show test errors inline instead of pointing at log files.
 test --test_output=errors
 

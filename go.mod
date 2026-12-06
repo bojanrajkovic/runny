@@ -9,7 +9,7 @@ require (
 	github.com/goccy/go-yaml v1.19.2
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/invopop/jsonschema v0.14.0
-	github.com/pierrec/lz4/v4 v4.1.34
+	github.com/pierrec/lz4/v4 v4.1.35
 	github.com/pkg/errors v0.9.1
 	github.com/rivo/uniseg v0.4.7
 	go.opencensus.io v0.24.0

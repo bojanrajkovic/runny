@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/bojanrajkovic/runny/internal/bounded"
@@ -51,13 +52,33 @@ func stopMachine(ctx bounded.Context, grace time.Duration, done <-chan struct{},
 	default:
 	}
 
-	if ok, err := ops.requestStop(); ok && err == nil {
-		select {
-		case <-done:
-			return nil
-		case <-time.After(grace):
-		case <-ctx.Done():
+	// RequestStop can block in the hypervisor, as forceStop can, so grace
+	// bounds the request and the guest's response together. The channel holds
+	// one value, so a late requestStop goroutine can send its result and exit
+	// after stopMachine has moved on.
+	requested := make(chan bool, 1)
+	go func() {
+		ok, err := ops.requestStop()
+		requested <- ok && err == nil
+	}()
+	graceOver := time.After(grace)
+	select {
+	case ok := <-requested:
+		if ok {
+			select {
+			case <-done:
+				return nil
+			case <-graceOver:
+			case <-ctx.Done():
+			}
 		}
+	case <-done:
+		return nil
+	case <-graceOver:
+		// On vz the force stop runs on the same per-VM queue as the request, so
+		// it waits behind a request that hasn't returned.
+		slog.Warn("graceful stop request still running after grace; force stopping", "grace", grace)
+	case <-ctx.Done():
 	}
 
 	// Force stop is a blocking cgo call; running it through runAsync bounds the

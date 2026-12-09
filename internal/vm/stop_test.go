@@ -20,10 +20,14 @@ type fakeStopOps struct {
 	forceErr    error
 	forceCalled bool
 	forceBlock  <-chan struct{} // if non-nil, forceStop blocks on it before returning
+	reqBlock    <-chan struct{} // if non-nil, requestStop blocks on it before returning
 }
 
 func (f *fakeStopOps) requestStop() (bool, error) {
 	f.reqCalled = true
+	if f.reqBlock != nil {
+		<-f.reqBlock
+	}
 	return f.reqOK, f.reqErr
 }
 
@@ -125,6 +129,27 @@ func TestStopMachineForceCleanNoTerminalState(t *testing.T) {
 	}
 }
 
+// TestStopMachineRequestStopHangBounded: a graceful stop request that never
+// returns must not hang teardown. Once grace runs out, the sequence moves on
+// to the force stop. The fake's force stop runs while the request is still
+// blocked, as Hyper-V's does. On vz, the force stop would wait behind the
+// request and fail at the teardown deadline.
+func TestStopMachineRequestStopHangBounded(t *testing.T) {
+	shortSettle(t, 100*time.Millisecond)
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) }) // release the parked requestStop goroutine
+	ops := &fakeStopOps{reqBlock: block}
+	done := make(chan struct{}) // guest never reaches terminal state
+
+	err := run(t, bg(t, 5*time.Second), 50*time.Millisecond, done, ops, 2*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "did not reach stopped state") {
+		t.Fatalf("hung stop request: got err=%v, want the force stop's \"did not reach stopped state\" error", err)
+	}
+	if !ops.forceCalled {
+		t.Fatal("hung stop request must fall through to the force stop")
+	}
+}
+
 // TestStopMachineGraceful: a graceful RequestStop that the guest honors within
 // grace returns nil without ever force-stopping.
 func TestStopMachineGraceful(t *testing.T) {
@@ -158,56 +183,24 @@ func TestStopMachineAlreadyStopped(t *testing.T) {
 	}
 }
 
-// raceStopOps closes done from inside a stop primitive, so the terminal state
-// lands mid-sequence rather than before stopMachine's own already-stopped
-// early-out — which is what makes the racing select reachable at all.
-type raceStopOps struct {
-	done     chan struct{}
-	closeOn  string // "request" or "force"
-	block    chan struct{}
-	forceRet error
-}
+// A guest that reaches its terminal state as the deadline expires has
+// stopped. Both selects in stopMachine then see done and the deadline ready
+// together, and stoppedOrDeadline must return nil. A deadline error would
+// report a stopped guest as wedged, and a wedged stop makes the daemon restart
+// cold once it's idle.
+func TestStoppedOrDeadline(t *testing.T) {
+	ctx, cancel := bounded.WithTimeout(context.Background(), time.Hour)
+	cancel()
+	forceErr := errors.New("force stop wedged")
 
-func (o *raceStopOps) requestStop() (bool, error) {
-	if o.closeOn == "request" {
-		close(o.done)
+	stopped := make(chan struct{})
+	close(stopped)
+	if err := stoppedOrDeadline(stopped, ctx, forceErr); err != nil {
+		t.Fatalf("guest stopped at the deadline: got err=%v, want nil", err)
 	}
-	return false, nil // decline, so the sequence goes straight to force
-}
 
-func (o *raceStopOps) forceStop() error {
-	if o.closeOn == "force" {
-		close(o.done)
-		return o.forceRet
-	}
-	<-o.block // never returns: the pre-force select is the one under test
-	return o.forceRet
-}
-
-// A guest that reaches its terminal state at the same instant the deadline
-// expires has STOPPED — the stop succeeded, and reporting a deadline error for
-// it is a false wedge. That matters: a wedged stop is what makes the daemon
-// restart cold once idle, so the same physical outcome must not report success
-// or catastrophe depending on which ready case Go's uniform select happens to
-// pick. Run it enough times that a coin flip cannot pass.
-func TestStopMachineTerminalStateWinsOverSimultaneousDeadline(t *testing.T) {
-	shortSettle(t, time.Second)
-	block := make(chan struct{})
-	t.Cleanup(func() { close(block) }) // release the parked forceStop goroutines
-	for i := range 200 {
-		ctx, cancel := bounded.WithTimeout(context.Background(), time.Nanosecond)
-		<-ctx.Done()
-		ops := &raceStopOps{done: make(chan struct{}), closeOn: "request", block: block}
-		err := stopMachine(ctx, time.Millisecond, ops.done, ops)
-		cancel()
-		if err != nil {
-			t.Fatalf("iteration %d: guest was stopped, got err=%v, want nil (false wedge)", i, err)
-		}
+	err := stoppedOrDeadline(make(chan struct{}), ctx, forceErr)
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), forceErr.Error()) {
+		t.Fatalf("guest still running at the deadline: got err=%v, want the deadline error, including the force-stop error", err)
 	}
 }
-
-// Deliberately not tested: the same tie in the post-force select. Reaching it
-// requires forceStop to have already run, and if it has not, `done` is open and
-// a deadline error is the CORRECT answer — so the assertion would only ever
-// hold by timing luck. Both selects resolve the tie through stoppedOrDeadline,
-// which the test above pins.

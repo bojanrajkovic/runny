@@ -14,6 +14,15 @@ common:ci --announce_rc
 common:ci --color=yes
 common:ci --lockfile_mode=error
 
+# Build darwin code for the supported host floor (the README and
+# apps/Runny/BUILD's minimum_os_version), not the build machine's SDK. Without
+# this flag, clang targets the SDK's macOS version and imports every
+# Virtualization.framework symbol strongly. dyld then refuses to start runnyd
+# on an older host whenever vz uses a newer API. After a vz bump or a floor change,
+# check `xcrun dyld_info -imports bazel-bin/cmd/runnyd/runnyd_/runnyd`: every
+# symbol newer than the floor must show [weak-import].
+build:macos --macos_minimum_os=15.0
+
 # Windows defaults to RUNFILES_MANIFEST_ONLY (no physical runfiles tree),
 # so a test reading testdata/... via a plain relative path finds nothing.
 # Real symlinks work fine on the windows-2022 CI runner (UAC disabled —

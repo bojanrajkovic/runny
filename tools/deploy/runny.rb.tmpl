@@ -13,7 +13,7 @@ class Runny < Formula
   sha256 "${SHA}"
   license "MIT"
 
-  depends_on :macos
+  depends_on macos: :sequoia   # mirrors minimum_os_version = "15.0" in apps/Runny/BUILD
   depends_on arch: :arm64
 
   conflicts_with "runny-beta", because: "both install the runnyd and runnyctl binaries"

@@ -17,6 +17,7 @@ go_library(
         "stop.go",
         "vm.go",
         "vz_darwin.go",
+        "watch.go",
     ],
     importpath = "github.com/bojanrajkovic/runny/internal/vm",
     visibility = ["//:__subpackages__"],
@@ -58,6 +59,7 @@ go_test(
         "reap_windows_test.go",
         "sizing_test.go",
         "stop_test.go",
+        "watch_test.go",
     ],
     embed = [":vm"],
     deps = [

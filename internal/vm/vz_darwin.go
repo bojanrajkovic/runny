@@ -329,12 +329,11 @@ func (m *vzMachine) NeedsRunnerPush() bool { return false }
 
 func (m *vzMachine) watchState() {
 	defer close(m.done)
-	for state := range m.vm.StateChangedNotify() {
-		switch state {
-		case vz.VirtualMachineStateStopped, vz.VirtualMachineStateError:
-			return
-		}
-	}
+	awaitTerminal(m.vm.StateChangedNotify(), m.vm.State, isTerminal)
+}
+
+func isTerminal(s vz.VirtualMachineState) bool {
+	return s == vz.VirtualMachineStateStopped || s == vz.VirtualMachineStateError
 }
 
 func (m *vzMachine) WaitIP(ctx bounded.Context) (string, error) {

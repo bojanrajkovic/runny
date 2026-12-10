@@ -26,11 +26,11 @@ go_library(
         "//internal/tart",
     ] + select({
         "@rules_go//go/platform:darwin": [
-            "@com_github_code_hex_vz_v3//:vz",
+            "@com_github_code_hex_vz_v4//:vz",
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:ios": [
-            "@com_github_code_hex_vz_v3//:vz",
+            "@com_github_code_hex_vz_v4//:vz",
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:windows": [

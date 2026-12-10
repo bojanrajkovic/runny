@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	vz "github.com/Code-Hex/vz/v3"
+	vz "github.com/Code-Hex/vz/v4"
 
 	"github.com/bojanrajkovic/runny/internal/bounded"
 	"github.com/bojanrajkovic/runny/internal/tart"
@@ -103,11 +103,6 @@ func (VZManager) bootDarwin(ctx context.Context, bundle tart.Bundle, cfg *tart.C
 	machineID, err := vz.NewMacMachineIdentifierWithData(ecidData)
 	if err != nil {
 		return nil, fmt.Errorf("machine identifier: %w", err)
-	}
-	// vz returns a nil identifier (with nil error) for invalid data; the
-	// empty round-trip catches it here, attributed.
-	if len(machineID.DataRepresentation()) == 0 {
-		return nil, fmt.Errorf("machine identifier: bundle ecid is not a valid VZMacMachineIdentifier data representation")
 	}
 	aux, err := vz.NewMacAuxiliaryStorage(bundle.NVRAMPath())
 	if err != nil {
@@ -270,10 +265,19 @@ func finishBoot(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle
 	if err != nil {
 		return nil, err
 	}
+	// Subscribe before Start so a failed subscription fails Boot with no guest
+	// running. The channel only wakes watchState (see awaitTerminal), so a
+	// buffer of one is enough.
+	notify := make(chan vz.VirtualMachineState, 1)
+	unsubscribe, err := machine.StateChangedNotify(notify)
+	if err != nil {
+		return nil, fmt.Errorf("state notifications: %w", err)
+	}
 	started := runAsync(func() error { return machine.Start() })
 	select {
 	case err := <-started:
 		if err != nil {
+			unsubscribe()
 			return nil, fmt.Errorf("vm start: %w", err)
 		}
 	case <-ctx.Done():
@@ -285,6 +289,7 @@ func finishBoot(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle
 		// whether it failed OR never returned — either way the guest may hold a
 		// guest-cap slot until the daemon restarts.
 		go func() {
+			defer unsubscribe()
 			if err := <-started; err != nil {
 				return // never started; nothing to stop
 			}
@@ -306,7 +311,7 @@ func finishBoot(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle
 		done: make(chan struct{}),
 		spec: spec,
 	}
-	go m.watchState()
+	go m.watchState(notify, unsubscribe)
 	return m, nil
 }
 
@@ -327,9 +332,13 @@ func (m *vzMachine) Spec() Spec { return m.spec }
 // already visible to the guest by the time PROVISION runs.
 func (m *vzMachine) NeedsRunnerPush() bool { return false }
 
-func (m *vzMachine) watchState() {
+// watchState closes done once the guest stops. Call it only after Start
+// succeeds. Before Start, State() returns Stopped, and awaitTerminal would
+// treat that as terminal and return at once.
+func (m *vzMachine) watchState(notify <-chan vz.VirtualMachineState, unsubscribe func()) {
 	defer close(m.done)
-	awaitTerminal(m.vm.StateChangedNotify(), m.vm.State, isTerminal)
+	defer unsubscribe()
+	awaitTerminal(notify, m.vm.State, isTerminal)
 }
 
 func isTerminal(s vz.VirtualMachineState) bool {

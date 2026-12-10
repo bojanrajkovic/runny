@@ -141,8 +141,9 @@ func IsASIFDisk(r io.ReaderAt) (bool, error) {
 	return buf == asifMagic, nil
 }
 
-// HardwareModel decodes the VZMacHardwareModel data representation. Empty
-// decodes fail here: vz's *WithData constructors index &b[0] unguarded.
+// HardwareModel decodes the VZMacHardwareModel data representation. It
+// rejects an empty decode itself so the error names the field. vz returns
+// only a generic invalid-data error.
 func (c *Config) HardwareModel() ([]byte, error) {
 	b, err := base64.StdEncoding.DecodeString(c.HardwareModelB64)
 	if err != nil {

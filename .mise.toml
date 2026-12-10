@@ -1,7 +1,7 @@
 [tools]
 bazel = "9.3.3"
 go = "1.27.4"
-node = "26.14.0"
+node = "26.15.0"
 pnpm = "12.27.0"
 lefthook = "2.3.1"
 # Exact pin: 3.4.1 shipped without GitHub artifact attestations, which fails

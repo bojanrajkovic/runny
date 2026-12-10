@@ -21,7 +21,7 @@ use_repo(format_tools, "swiftformat", "swiftformat_mac")
 # Swift / Apple (Runny app; daemon entitlement signing)
 # Toolchains resolve only on macOS hosts; Linux builds of Go targets are unaffected.
 bazel_dep(name = "apple_support", version = "2.13.0")
-bazel_dep(name = "rules_swift", version = "4.3.0")
+bazel_dep(name = "rules_swift", version = "4.4.0")
 bazel_dep(name = "rules_apple", version = "5.4.0")
 
 #########################

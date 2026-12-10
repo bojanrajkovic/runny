@@ -9,7 +9,10 @@
   // gomodTidyE, not gomodTidy: plain `go mod tidy` aborts mid-attribution on
   // the in-graph proto import and mangles every dep to `// indirect` — the
   // `-e` is load-bearing (CONTRIBUTING.md "Known wrinkle").
-  postUpdateOptions: ['gomodTidyE'],
+  // gomodUpdateImportPaths rewrites import paths when a dependency changes
+  // major version. Without this option, a major bump updates go.mod and leaves
+  // every import on the old major version's path.
+  postUpdateOptions: ['gomodTidyE', 'gomodUpdateImportPaths'],
   // Renovate's gomod artifact step runs `go get -t <goGetDirs>` before
   // `go mod tidy -e`. The default `./...` loads every package and fails on
   // the in-graph-only proto import (ADR-0006). `./proto/...` holds no Go

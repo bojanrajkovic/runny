@@ -103,10 +103,13 @@ The state machine's living diagram, including SECURE_SSH, lives in
 - **vsock guest agent** (tart-guest-agent over `tart exec`'s RPC): the
   strongest endpoint — no network authentication surface at all — but
   adopting it means an FSL-licensed component with a Competing-Use question
-  for a tart replacement, impersonating tart's versioned virtio console port
-  to the agent's suicide-check on macOS, and a control-channel rework on the
-  scale of ADR-0002. Rejected, not deferred; new evidence (license
-  conversion, agent check loosened) could reopen it.
+  for a tart replacement, and a control-channel rework on the scale of
+  ADR-0002. Rejected, not deferred; new evidence, such as a license
+  conversion, could reopen it.
+  *Note (2026-12-09):* runny already attaches tart's versioned virtio console
+  port on every Virtualization.framework boot, so the agent in the cirruslabs
+  images doesn't restart launchd. Adopting the agent therefore needs no port
+  impersonation, which is why the list above omits it.
 - **Bake a key at image build**: never rotates, couples every host to one
   keypair, and needs the same image pipeline the seed path needs — strictly
   worse than #38 for the same cost.

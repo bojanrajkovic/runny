@@ -6,5 +6,6 @@
 set -euo pipefail
 
 mise x -- go mod tidy -e
+mise x -- bazel mod tidy
 mise x -- bazel run //:gazelle
 mise x -- bazel mod tidy

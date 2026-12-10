@@ -20,8 +20,8 @@ import (
 // because the caller already returned an error; abandon runs detached and owns
 // it. A call that FAILED late allocated nothing, so abandon is not called —
 // handing it a zero value would have the caller release a resource that never
-// existed. Pass nil when the call allocates nothing, which is the common case
-// for pure reads.
+// existed. Pass nil when dropping a late result is enough, as with a pure
+// read.
 //
 // ponytail: a call that never resolves leaks its goroutine for the process's
 // life. That is the deliberate trade — a wedged host binding cannot be

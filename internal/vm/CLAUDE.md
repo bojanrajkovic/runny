@@ -174,7 +174,7 @@ ADR-0026 for the Hyper-V backend's decisions and why; this doc is sharp edges on
   and no internal timeout, so the only bound available is on *our* wait;
   `awaitBounded` runs the call on a goroutine and selects against the caller's
   ctx, with an `abandon` callback that disowns anything the call allocates if it
-  resolves after we gave up. Pass `nil` for a pure read (it allocated nothing);
+  resolves after we gave up. Pass `nil` when dropping a late result is enough, as with a pure read;
   pass a deleter for `CreateEndpoint` (a late success owns an endpoint nobody
   references). `abandon` deliberately does **not** run on a late *failure* —
   handing it a zero value would have the caller release something that never

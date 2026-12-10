@@ -35,7 +35,7 @@ func (VZManager) ReapOrphans(string, string) error { return nil }
 // rejects a bundle whose Arch doesn't match this host's own runtime.GOARCH —
 // LoadConfig's own validation is a portable shape check that deliberately
 // doesn't know which host it's running on, so a linux/amd64 bundle (a valid
-// shape for the Windows/HCS backend) would otherwise reach bootLinux
+// shape for the Windows/HCS backend) would otherwise reach buildLinux
 // unchecked on an arm64 Mac, which can't execute it.
 func (m VZManager) Boot(ctx bounded.Context, bundle tart.Bundle, opts BootOptions) (Machine, error) {
 	cfg, err := bundle.LoadConfig()
@@ -50,28 +50,52 @@ func (m VZManager) Boot(ctx bounded.Context, bundle tart.Bundle, opts BootOption
 			return nil, err
 		}
 	}
+	var build func(context.Context, tart.Bundle, *tart.Config, BootOptions) (*builtVM, error)
 	switch cfg.OS {
 	case "linux":
-		return m.bootLinux(ctx, bundle, cfg, opts)
+		build = m.buildLinux
 	case "windows":
-		// Explicit, not left to fall through to bootDarwin's default case:
+		// Explicit, not left to fall through to buildDarwin's default case:
 		// Virtualization.framework has no Windows guest support at all
 		// (that's hcs_windows.go's job). checkHostArch above does NOT block
 		// this for every windows bundle -- windows/arm64 is a valid shape
 		// (LoadConfig accepts it on the same footing as linux/arm64) and
 		// would pass arch-matching on this host, so without this explicit
-		// case a windows/arm64 bundle would silently fall into bootDarwin's
+		// case a windows/arm64 bundle would silently fall into buildDarwin's
 		// default and be booted as if it were a Mac guest. A bundle's OS
 		// getting silently treated as "must be darwin then" the moment a
 		// third guest OS exists is exactly the class of mistake this
 		// backend's own no-silent-failure invariant exists to catch.
 		return nil, fmt.Errorf("%w: this backend only boots darwin or linux guests, bundle is %s/%s", tart.ErrUnsupportedGuest, cfg.OS, cfg.Arch)
 	default:
-		return m.bootDarwin(ctx, bundle, cfg, opts)
+		build = m.buildDarwin
 	}
+
+	// vz runs every NSError conversion, and every call on an object that
+	// doesn't belong to a machine yet, on one serial queue that the whole
+	// process shares. A stalled build therefore stalls Boot in every other
+	// slot, and it also stalls the error handling for stops on running guests.
+	// Boot bounds the build with ctx, as it bounds Start.
+	//
+	// A build that finishes after the deadline returns a machine that never
+	// started. Dropping that machine is enough, so Boot passes nil for
+	// abandon. The build checks ctx before it opens each file, so a late build
+	// stops before it opens files that this slot's next cycle has already
+	// cloned into the same paths.
+	built, err := awaitBounded(ctx, func() (*builtVM, error) {
+		b, err := build(ctx, bundle, cfg, opts)
+		if ctx.Err() != nil {
+			slog.Warn("vm configuration finished after the boot deadline", "bundle", string(bundle), "err", err)
+		}
+		return b, err
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("configuring vm: %w", err)
+	}
+	return startMachine(ctx, built)
 }
 
-// requireASIFHost rejects an ASIF bundle before finishBoot ever attaches its
+// requireASIFHost rejects an ASIF bundle before buildMachine ever attaches its
 // disk, on any host below asifMinMajor (macosversion.go's checkASIFHost). A
 // failed sysctl read fails loudly rather than assuming the host is new
 // enough.
@@ -83,7 +107,7 @@ func requireASIFHost() error {
 	return checkASIFHost(v)
 }
 
-func (VZManager) bootDarwin(ctx context.Context, bundle tart.Bundle, cfg *tart.Config, opts BootOptions) (Machine, error) {
+func (VZManager) buildDarwin(ctx context.Context, bundle tart.Bundle, cfg *tart.Config, opts BootOptions) (*builtVM, error) {
 	hwData, err := cfg.HardwareModel()
 	if err != nil {
 		return nil, err
@@ -103,6 +127,9 @@ func (VZManager) bootDarwin(ctx context.Context, bundle tart.Bundle, cfg *tart.C
 	machineID, err := vz.NewMacMachineIdentifierWithData(ecidData)
 	if err != nil {
 		return nil, fmt.Errorf("machine identifier: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	aux, err := vz.NewMacAuxiliaryStorage(bundle.NVRAMPath())
 	if err != nil {
@@ -146,12 +173,15 @@ func (VZManager) bootDarwin(ctx context.Context, bundle tart.Bundle, cfg *tart.C
 	gfx.SetDisplays(display)
 	vmc.SetGraphicsDevicesVirtualMachineConfiguration([]vz.GraphicsDeviceConfiguration{gfx})
 
-	return finishBoot(ctx, vmc, bundle, opts, Spec{GuestOS: cfg.OS, Arch: cfg.Arch, CPUCount: cpu, MemoryBytes: mem})
+	return buildMachine(ctx, vmc, bundle, opts, Spec{GuestOS: cfg.OS, Arch: cfg.Arch, CPUCount: cpu, MemoryBytes: mem})
 }
 
-// bootLinux: EFI boot loader with the bundle's nvram.bin as the variable
+// buildLinux: EFI boot loader with the bundle's nvram.bin as the variable
 // store, generic platform — the tart linux guest shape. No graphics needed.
-func (VZManager) bootLinux(ctx context.Context, bundle tart.Bundle, cfg *tart.Config, opts BootOptions) (Machine, error) {
+func (VZManager) buildLinux(ctx context.Context, bundle tart.Bundle, cfg *tart.Config, opts BootOptions) (*builtVM, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	efi, err := vz.NewEFIVariableStore(bundle.NVRAMPath())
 	if err != nil {
 		return nil, fmt.Errorf("efi variable store: %w", err)
@@ -173,7 +203,7 @@ func (VZManager) bootLinux(ctx context.Context, bundle tart.Bundle, cfg *tart.Co
 		return nil, fmt.Errorf("generic platform: %w", err)
 	}
 	vmc.SetPlatformVirtualMachineConfiguration(platform)
-	return finishBoot(ctx, vmc, bundle, opts, Spec{GuestOS: cfg.OS, Arch: cfg.Arch, CPUCount: cpu, MemoryBytes: mem})
+	return buildMachine(ctx, vmc, bundle, opts, Spec{GuestOS: cfg.OS, Arch: cfg.Arch, CPUCount: cpu, MemoryBytes: mem})
 }
 
 // abandonedStopTimeout bounds the detached best-effort force stop (below) of
@@ -182,14 +212,20 @@ func (VZManager) bootLinux(ctx context.Context, bundle tart.Bundle, cfg *tart.Co
 // signal that gets a wedged force stop logged rather than silently parked.
 var abandonedStopTimeout = 30 * time.Second
 
-// finishBoot attaches the OS-independent devices (disk, NAT net with a fresh
-// MAC, the guest-agent console port + vsock, optional virtiofs cache
-// share), validates, and starts the guest. The
-// start itself honors ctx: Machine's contract says nothing here may block
-// indefinitely, and the BOOT state's deadline only works if that is true —
-// Start is an unbounded call into Virtualization.framework, the same
-// framework whose graceful stop often stalls.
-func finishBoot(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle tart.Bundle, opts BootOptions, spec Spec) (Machine, error) {
+// builtVM is a configured machine that has not started yet.
+type builtVM struct {
+	machine *vz.VirtualMachine
+	mac     string
+	spec    Spec
+}
+
+// buildMachine attaches the OS-independent devices (disk, NAT net with a
+// fresh MAC, the guest-agent console port + vsock, optional virtiofs cache
+// share), validates the configuration, and creates the machine.
+func buildMachine(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle tart.Bundle, opts BootOptions, spec Spec) (*builtVM, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	diskAtt, err := vz.NewDiskImageStorageDeviceAttachment(bundle.DiskPath(), false)
 	if err != nil {
 		return nil, fmt.Errorf("disk attachment: %w", err)
@@ -246,6 +282,9 @@ func finishBoot(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle
 		if err != nil {
 			return nil, fmt.Errorf("virtiofs device: %w", err)
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		dir, err := vz.NewSharedDirectory(opts.RunnerShareDir, true)
 		if err != nil {
 			return nil, fmt.Errorf("shared directory: %w", err)
@@ -265,6 +304,15 @@ func finishBoot(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle
 	if err != nil {
 		return nil, err
 	}
+	return &builtVM{machine: machine, mac: mac.String(), spec: spec}, nil
+}
+
+// startMachine starts a built guest and returns when ctx ends, even if Start
+// hasn't returned. Start is an unbounded call into Virtualization.framework,
+// and Machine's contract requires Boot to return within the BOOT state's
+// deadline.
+func startMachine(ctx context.Context, b *builtVM) (Machine, error) {
+	machine := b.machine
 	// Subscribe before Start so a failed subscription fails Boot with no guest
 	// running. The channel only wakes watchState (see awaitTerminal), so a
 	// buffer of one is enough.
@@ -307,9 +355,9 @@ func finishBoot(ctx context.Context, vmc *vz.VirtualMachineConfiguration, bundle
 
 	m := &vzMachine{
 		vm:   machine,
-		mac:  mac.String(),
+		mac:  b.mac,
 		done: make(chan struct{}),
-		spec: spec,
+		spec: b.spec,
 	}
 	go m.watchState(notify, unsubscribe)
 	return m, nil
@@ -328,7 +376,7 @@ func (m *vzMachine) MAC() string { return m.mac }
 func (m *vzMachine) Spec() Spec { return m.spec }
 
 // NeedsRunnerPush is always false here: Boot already attached RunnerShareDir
-// as a live read-only virtiofs device (see finishBoot), so the tarball is
+// as a live read-only virtiofs device (see buildMachine), so the tarball is
 // already visible to the guest by the time PROVISION runs.
 func (m *vzMachine) NeedsRunnerPush() bool { return false }
 

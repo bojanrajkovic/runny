@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.2.2](https://github.com/bojanrajkovic/runny/compare/v1.2.1...v1.2.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/alecthomas/kong to v1.17.0 ([#463](https://github.com/bojanrajkovic/runny/issues/463)) ([0f7b83b](https://github.com/bojanrajkovic/runny/commit/0f7b83b9191e91304e04a0ab06095dfd36829b42))
+* **deps:** update module github.com/golang-jwt/jwt/v5 to v5.4.0 ([#510](https://github.com/bojanrajkovic/runny/issues/510)) ([425de49](https://github.com/bojanrajkovic/runny/commit/425de4933a1e0cc2dfe6c06949df20eba8543c47))
+* **deps:** update module github.com/pierrec/lz4/v4 to v4.1.34 ([#497](https://github.com/bojanrajkovic/runny/issues/497)) ([7b91984](https://github.com/bojanrajkovic/runny/commit/7b919841c29a34759f51544eed3064ddc9162e1a))
+* **deps:** update module github.com/pierrec/lz4/v4 to v4.1.35 ([#514](https://github.com/bojanrajkovic/runny/issues/514)) ([17c9131](https://github.com/bojanrajkovic/runny/commit/17c9131aeaa90dabd6ad9befba8752bd033cdea8))
+* **deps:** update module golang.org/x/crypto to v0.59.0 [security] ([#470](https://github.com/bojanrajkovic/runny/issues/470)) ([c6af997](https://github.com/bojanrajkovic/runny/commit/c6af997d8986f7401468eedc0b21ef2e7764d2c4))
+* **deps:** update module golang.org/x/crypto to v0.60.0 ([#518](https://github.com/bojanrajkovic/runny/issues/518)) ([9614984](https://github.com/bojanrajkovic/runny/commit/96149845c517571c8f2961156af4cbf2003197eb))
+* **deps:** update module golang.org/x/sync to v0.25.0 ([#466](https://github.com/bojanrajkovic/runny/issues/466)) ([df5d710](https://github.com/bojanrajkovic/runny/commit/df5d710ede24a0a51ef6ead78be3353546e7b75a))
+* **deps:** update module golang.org/x/sys to v0.51.0 ([#521](https://github.com/bojanrajkovic/runny/issues/521)) ([0462c64](https://github.com/bojanrajkovic/runny/commit/0462c64c91e8d20cf97c2601c962383a9a77be49))
+* **deps:** update module google.golang.org/grpc to v1.85.0 ([#460](https://github.com/bojanrajkovic/runny/issues/460)) ([7a740bc](https://github.com/bojanrajkovic/runny/commit/7a740bc2529e5f4372b632b2830ddc6fdc5d7447))
+* **deps:** update opentelemetry-go monorepo to v1.48.0 ([#515](https://github.com/bojanrajkovic/runny/issues/515)) ([e1b7f28](https://github.com/bojanrajkovic/runny/commit/e1b7f280c8a3ef01bf0b51a53c4a190b35511fe6))
+
 ## [1.2.1](https://github.com/bojanrajkovic/runny/compare/v1.2.0...v1.2.1) (2026-11-01)
 
 

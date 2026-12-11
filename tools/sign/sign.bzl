@@ -136,7 +136,7 @@ def codesign_binary(name, binary, entitlements = None, entitlement_key = None, *
         # blocks both. Same mechanism rules_apple uses for its signing actions.
         tags = kwargs.pop("tags", []) + ["no-sandbox"],
         target_compatible_with = ["@platforms//os:macos"],
-        **kwargs
+        **kwargs,
     )
 
 def notarize_binary(name, binary, **kwargs):
@@ -183,7 +183,7 @@ def notarize_binary(name, binary, **kwargs):
         # executor.
         tags = kwargs.pop("tags", []) + ["no-sandbox", "no-remote"],
         target_compatible_with = ["@platforms//os:macos"],
-        **kwargs
+        **kwargs,
     )
 
 def inject_launch_agent(name, plist, app_zip, **kwargs):
@@ -227,7 +227,7 @@ def inject_launch_agent(name, plist, app_zip, **kwargs):
         # the codesign/dmg genrules it sits between.
         tags = kwargs.pop("tags", []) + ["no-sandbox"],
         target_compatible_with = ["@platforms//os:macos"],
-        **kwargs
+        **kwargs,
     )
 
 def codesign_app(name, app_zip, binaries = {}, entitlements = {}, entitlement_keys = {}, **kwargs):
@@ -358,7 +358,7 @@ def codesign_app(name, app_zip, binaries = {}, entitlements = {}, entitlement_ke
         # blocks both.
         tags = kwargs.pop("tags", []) + ["no-sandbox"],
         target_compatible_with = ["@platforms//os:macos"],
-        **kwargs
+        **kwargs,
     )
 
 def notarize_app(name, app_zip, **kwargs):
@@ -394,7 +394,7 @@ def notarize_app(name, app_zip, **kwargs):
         # executor.
         tags = kwargs.pop("tags", []) + ["no-sandbox", "no-remote"],
         target_compatible_with = ["@platforms//os:macos"],
-        **kwargs
+        **kwargs,
     )
 
 def app_dmg(name, app_zip, dmg_name, **kwargs):
@@ -438,7 +438,7 @@ def app_dmg(name, app_zip, dmg_name, **kwargs):
         # Bazel's macOS sandbox blocks.
         tags = kwargs.pop("tags", []) + ["no-sandbox"],
         target_compatible_with = ["@platforms//os:macos"],
-        **kwargs
+        **kwargs,
     )
 
 def notarize_dmg(name, dmg, **kwargs):
@@ -471,7 +471,7 @@ def notarize_dmg(name, dmg, **kwargs):
         # executor.
         tags = kwargs.pop("tags", []) + ["no-sandbox", "no-remote"],
         target_compatible_with = ["@platforms//os:macos"],
-        **kwargs
+        **kwargs,
     )
 
 def _stamp_bundle_mtime_impl(ctx):

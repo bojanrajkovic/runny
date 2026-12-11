@@ -26,5 +26,5 @@ def stamped_go_binary(name, **kwargs):
         name = name,
         gc_linkopts = gc_linkopts,
         x_defs = x_defs,
-        **kwargs
+        **kwargs,
     )

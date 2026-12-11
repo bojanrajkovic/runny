@@ -59,7 +59,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # tools/version.sh needs tags
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
       # dotnet pack (below) takes a bare .nuspec directly as of .NET 10 — no
@@ -67,7 +67,7 @@ jobs:
       # the one non-Bazel, non-mise tool this job needs.
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: "11.0.x"
+          dotnet-version: "11.0.101"
 
       # Import the Developer ID cert into a short-lived keychain. Skipped
       # (and the keychain cleanup step no-ops) when the secret is absent.
@@ -304,7 +304,7 @@ jobs:
     steps:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: "11.0.x"
+          dotnet-version: "11.0.101"
       - name: mint feed token
         id: feed-token
         # Absent until the App is configured, which makes the whole feed

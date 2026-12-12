@@ -1,6 +1,6 @@
 module github.com/bojanrajkovic/runny
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Code-Hex/vz/v4 v4.0.0

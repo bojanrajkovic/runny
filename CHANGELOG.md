@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.2.3](https://github.com/bojanrajkovic/runny/compare/v1.2.2...v1.2.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** migrate to github.com/Code-Hex/vz/v4 ([#528](https://github.com/bojanrajkovic/runny/issues/528)) ([2905e1c](https://github.com/bojanrajkovic/runny/commit/2905e1c0a3e7d1e8faf0ce17ba659c62d2f649ef))
+* **deps:** update module golang.org/x/net to v0.64.0 [security] ([#540](https://github.com/bojanrajkovic/runny/issues/540)) ([1197ef6](https://github.com/bojanrajkovic/runny/commit/1197ef6447d26f525a3f371d9c66bc3d0c1377d8))
+* **vm:** bound the graceful stop request ([#527](https://github.com/bojanrajkovic/runny/issues/527)) ([e099f99](https://github.com/bojanrajkovic/runny/commit/e099f99cbe553e9c19b9110a2eacd297402f17cd))
+* **vm:** bound VM configuration in Boot ([#529](https://github.com/bojanrajkovic/runny/issues/529)) ([4d51427](https://github.com/bojanrajkovic/runny/commit/4d51427c2315074cafc463cef9c8524d6c677c6c))
+
+
+### Refactoring
+
+* **vm:** wait for a terminal state by re-reading it ([#526](https://github.com/bojanrajkovic/runny/issues/526)) ([7228c46](https://github.com/bojanrajkovic/runny/commit/7228c46d34436431708da96f23ffc17031f5e269))
+
+
+### Build
+
+* make macOS 15 the darwin floor ([#524](https://github.com/bojanrajkovic/runny/issues/524)) ([c6bef9a](https://github.com/bojanrajkovic/runny/commit/c6bef9ae2214dfbbc2da71c0f13b97e5281d9895))
+
 ## [1.2.2](https://github.com/bojanrajkovic/runny/compare/v1.2.1...v1.2.2) (2026-12-10)
 
 

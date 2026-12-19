@@ -1064,8 +1064,8 @@
         },
         {
           "importpath": "golang.org/x/crypto",
-          "sha256": "4c1c560f3aa1b05248e7ae098a068b89a9b77a0ad5eabc8a39b6b58cad6cd2fd",
-          "version": "v0.61.0"
+          "sha256": "2b4aa4fccd7882b4fb3e7793a599fef246915111f390a6daf4f439ce30b62d4a",
+          "version": "v0.62.0"
         },
         {
           "importpath": "golang.org/x/sync",
@@ -1184,8 +1184,8 @@
         },
         {
           "importpath": "golang.org/x/net",
-          "sha256": "c329a2874153bc269518b12a50b7c9deca0630f1cdd1cc97de3723fcf307cf7b",
-          "version": "v0.64.0"
+          "sha256": "37a1bbb96716ed4d2710d97e0b0009c1811a5fd00ac732bf3adb737840383e74",
+          "version": "v0.65.0"
         },
         {
           "importpath": "golang.org/x/text",

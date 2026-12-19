@@ -26,7 +26,7 @@ bazel_dep(name = "rules_apple", version = "5.5.0")
 
 #########################
 # Protobuf (runny.v1 contract, generated in-graph)
-bazel_dep(name = "protobuf", version = "37.0")
+bazel_dep(name = "protobuf", version = "37.1")
 
 #########################
 # Go

@@ -1010,7 +1010,7 @@
         {
           "importpath": "github.com/pierrec/lz4/v4",
           "sha256": "e5b0678a90e42b5640663acce8363048754fe65da89982f6b61b848557eae420",
-          "version": "v4.1.35"
+          "version": "v4.2.0"
         },
         {
           "importpath": "github.com/pkg/errors",

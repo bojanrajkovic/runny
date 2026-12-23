@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.2.3](https://github.com/bojanrajkovic/runny/compare/v1.2.2...v1.2.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** migrate to github.com/Code-Hex/vz/v4 ([#528](https://github.com/bojanrajkovic/runny/issues/528)) ([2905e1c](https://github.com/bojanrajkovic/runny/commit/2905e1c0a3e7d1e8faf0ce17ba659c62d2f649ef))
+* **deps:** update module github.com/pierrec/lz4/v4 to v4.2.0 ([#561](https://github.com/bojanrajkovic/runny/issues/561)) ([4bf8468](https://github.com/bojanrajkovic/runny/commit/4bf8468ee83aeb373a2dfa58bd930b401c229e22))
+* **deps:** update module golang.org/x/crypto to v0.61.0 ([#542](https://github.com/bojanrajkovic/runny/issues/542)) ([3aaed41](https://github.com/bojanrajkovic/runny/commit/3aaed41e0262e661d3e98eb906edc783356c5a13))
+* **deps:** update module golang.org/x/crypto to v0.62.0 ([#554](https://github.com/bojanrajkovic/runny/issues/554)) ([f06903d](https://github.com/bojanrajkovic/runny/commit/f06903dfcf9f40b3cd74ef99e833c1ef87dc7192))
+* **deps:** update module golang.org/x/net to v0.64.0 [security] ([#540](https://github.com/bojanrajkovic/runny/issues/540)) ([1197ef6](https://github.com/bojanrajkovic/runny/commit/1197ef6447d26f525a3f371d9c66bc3d0c1377d8))
+* **deps:** update module google.golang.org/grpc to v1.85.1 ([#541](https://github.com/bojanrajkovic/runny/issues/541)) ([1aa2c2a](https://github.com/bojanrajkovic/runny/commit/1aa2c2a6f54107d0fed03503a8a7b10229e47df7))
+* **deps:** update module google.golang.org/grpc to v1.86.0 ([#547](https://github.com/bojanrajkovic/runny/issues/547)) ([05f08dc](https://github.com/bojanrajkovic/runny/commit/05f08dcc8f6cd43dbb315cb8c29cdd7745080e37))
+* **vm:** bound the graceful stop request ([#527](https://github.com/bojanrajkovic/runny/issues/527)) ([e099f99](https://github.com/bojanrajkovic/runny/commit/e099f99cbe553e9c19b9110a2eacd297402f17cd))
+* **vm:** bound VM configuration in Boot ([#529](https://github.com/bojanrajkovic/runny/issues/529)) ([4d51427](https://github.com/bojanrajkovic/runny/commit/4d51427c2315074cafc463cef9c8524d6c677c6c))
+
+
+### Refactoring
+
+* **vm:** wait for a terminal state by re-reading it ([#526](https://github.com/bojanrajkovic/runny/issues/526)) ([7228c46](https://github.com/bojanrajkovic/runny/commit/7228c46d34436431708da96f23ffc17031f5e269))
+
+
+### Build
+
+* make macOS 15 the darwin floor ([#524](https://github.com/bojanrajkovic/runny/issues/524)) ([c6bef9a](https://github.com/bojanrajkovic/runny/commit/c6bef9ae2214dfbbc2da71c0f13b97e5281d9895))
+
 ## [1.2.2](https://github.com/bojanrajkovic/runny/compare/v1.2.1...v1.2.2) (2026-12-10)
 
 

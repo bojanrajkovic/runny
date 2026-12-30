@@ -82,7 +82,9 @@ them).
    `slog.Logger.Enabled` before building its message/fields, matching
    logrus's `IsLevelEnabled` short-circuit; `Trace` sits at a distinct level
    below `Debug` (`slog.LevelDebug - 4`), matching logrus's own ordering, so
-   enabling Debug logging doesn't also turn on Trace-level noise. `Infof`
+   enabling Debug logging doesn't also turn on Trace-level noise. The default
+   entry, `L`, calls `slog.Default()` on each log call, because package init runs
+   before `runnyd` sets its logger. `Infof`
    and `Warnf` aren't ported -- nothing in the vendored tree calls them.
    `hook.go` (logrus `Hook` / span-annotation glue) and `nopformatter.go` (a
    `logrus.Formatter` stub) were dropped rather than ported: once

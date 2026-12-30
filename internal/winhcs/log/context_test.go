@@ -130,3 +130,27 @@ var errBoom = errTest("boom")
 type errTest string
 
 func (e errTest) Error() string { return string(e) }
+
+// TestDefaultEntryUsesLoggerSetAfterInit checks that L uses a logger that was
+// set after package init.
+func TestDefaultEntryUsesLoggerSetAfterInit(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	for level, log := range map[string]func(){
+		"DEBUG": func() { L.Debug("m") },
+		"WARN":  func() { G(context.Background()).WithField("a", 1).Warn("m") },
+	} {
+		buf.Reset()
+		log()
+		var got map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatalf("%s: unmarshal log line %q: %v", level, buf.String(), err)
+		}
+		if got[slog.LevelKey] != level {
+			t.Errorf("level = %v, want %s", got[slog.LevelKey], level)
+		}
+	}
+}

@@ -1,4 +1,4 @@
-"""runny — observable macOS GitHub Actions runner daemon, CLI, and menu-bar app."""
+"""runny — observable macOS GitHub Actions runner daemon and CLI."""
 
 module(name = "runny")
 
@@ -7,22 +7,10 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
 bazel_dep(name = "buildifier_prebuilt", version = "10.3.0.2")
 
-# sh_test for apps/Runny's signed-bundle contents check. Already the graph-
-# selected transitive version, so promoting it to a direct dep changes no
-# resolved versions.
-bazel_dep(name = "rules_shell", version = "0.10.0")
-
-# Prebuilt SwiftFormat (nicklockwood) binaries for //tools/format.
-format_tools = use_extension("@aspect_rules_lint//format:extensions.bzl", "tools")
-format_tools.swiftformat()
-use_repo(format_tools, "swiftformat", "swiftformat_mac")
-
-#########################
-# Swift / Apple (Runny app; daemon entitlement signing)
-# Toolchains resolve only on macOS hosts; Linux builds of Go targets are unaffected.
+# Other modules pull in an older apple_support, whose macOS C++ toolchain fails
+# analysis with the rules_cc version selected here. This line only selects a
+# newer version; our BUILD files don't load apple_support.
 bazel_dep(name = "apple_support", version = "2.14.0")
-bazel_dep(name = "rules_swift", version = "4.5.0")
-bazel_dep(name = "rules_apple", version = "5.5.0")
 
 #########################
 # Protobuf (runny.v1 contract, generated in-graph)

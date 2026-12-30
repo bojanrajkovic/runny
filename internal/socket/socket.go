@@ -1,5 +1,5 @@
 // Package socket serves the runny.v1 control surface over the daemon's unix
-// socket. runnyctl and RunnyBar are equal clients of this server.
+// socket.
 package socket
 
 import (
@@ -79,12 +79,12 @@ type DrainState struct {
 }
 
 // maxCommandIDLen bounds the optional pause/resume command id the client echoes
-// back for acknowledgement. The app sends a UUID (36 chars); the cap is generous
-// but finite because the daemon appends every applied id to the slot's
+// back for acknowledgement. A UUID is 36 characters. The id needs a limit
+// because the daemon appends every applied id to the slot's
 // recent_applied_command_ids history — an unbounded id from a malformed or
 // hostile client (the socket is a trust boundary: every client is equal and
-// unprivileged) would amplify into unbounded per-slot memory. Empty is
-// allowed and means "don't track this command".
+// unprivileged) would amplify into unbounded per-slot memory. Empty is allowed
+// and means "don't track this command".
 const maxCommandIDLen = 128
 
 // validateCommandID rejects an oversized echoed command id before it can reach a
@@ -307,8 +307,8 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	go func() {
 		<-ctx.Done()
 		// GracefulStop waits for in-flight RPCs — including the streaming
-		// ones, which only end when the client hangs up. RunnyBar keeps a
-		// WatchStatus stream open by design, so an unbounded graceful phase
+		// ones, which only end when the client hangs up. `runnyctl watch`
+		// keeps a WatchStatus stream open by design, so an unbounded graceful phase
 		// means SIGTERM never terminates the daemon. Give unary RPCs a
 		// moment, then cut the streams.
 		done := make(chan struct{})

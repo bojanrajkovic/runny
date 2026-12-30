@@ -34,10 +34,9 @@ var coreRE = regexp.MustCompile(`^\d+\.\d+\.\d+`)
 // Core returns the leading x.y.z of a version label, or "" if it does not start
 // with one. A release daemon and a release CLI both publish a suffixed label
 // (0.6.0-beta.<sha>) while sharing the same core, so normalizing both before
-// comparing keeps a same-commit pair from false-alarming. Anchored at the start
-// (mirroring the build's re.match capture and the app's versionCore), so an
-// unstamped "dev" label, or an unexpected prefix, yields "" — quiet rather than
-// a triple mis-extracted from the middle.
+// comparing keeps a same-commit pair from false-alarming. The pattern is
+// anchored at the start, so an unstamped "dev" label or an unexpected prefix
+// returns "" instead of a version matched in the middle of the string.
 func Core(s string) string {
 	return coreRE.FindString(s)
 }

@@ -2,12 +2,11 @@
 
 `runnyd` is the runny daemon. It runs GitHub Actions jobs in virtual machines, called guests. The config sets the number of slots, and each slot runs one guest at a time. A slot starts a guest, starts GitHub's Actions runner in it, waits for the runner to finish one job, destroys the guest, and starts again.
 
-The daemon talks to `runnyctl` and the Runny app through a local socket: a Unix socket on macOS, and a named pipe on Windows.
+The daemon talks to `runnyctl` through a local socket: a Unix socket on macOS, and a named pipe on Windows.
 
 ```mermaid
 flowchart LR
     ctl["runnyctl"] --> sock["local socket<br/>(runny.v1)"]
-    app["Runny app<br/>(macOS only)"] --> sock
     sock --> d["runnyd"]
     d --> g1["guest in slot 1"]
     d --> g2["guest in slot 2"]
@@ -22,7 +21,7 @@ The [decision records](../architecture-decisions/) explain the choices behind th
 A cycle is one pass through these states. `runnyctl status` shows the current state of each slot. Three terms in the diagram need explaining:
 
 - **JIT** means just-in-time. GitHub issues a runner config that works for one job.
-- **Recycle** means to destroy the guest and start a new cycle on request. The request comes from `runnyctl recycle`, the app, or a drain.
+- **Recycle** means to destroy the guest and start a new cycle on request. The request comes from `runnyctl recycle` or a drain.
 - **Hold** is the time that `runnyctl debug` keeps a guest running for you.
 
 ```mermaid
@@ -87,16 +86,16 @@ Before it exits, the daemon checks the config file again. If the new process wou
 
 ### Confirming a reload
 
-Reconnecting to the socket doesn't prove that a reload worked, because launchd also restarts the daemon after a crash. `runnyctl reload --wait` and the app compare two values from the reload's response with the new daemon's status:
+Reconnecting to the socket doesn't prove that a reload worked, because launchd also restarts the daemon after a crash. `runnyctl reload --wait` compares two values from the reload's response with the new daemon's status:
 
 | Value | What it proves |
 | --- | --- |
 | `boot_id` is different | This is a new process. |
 | `config_sha256` is the same | The new process loaded the file that the reload checked. |
 
-If the hash is different, someone edited the file during the drain, and `runnyctl` or the app reports a failure.
+If the hash is different, someone edited the file during the drain, and `runnyctl` reports a failure.
 
-By default, `runnyctl` and the app don't limit the whole drain, because a job can run for hours. To set a limit in `runnyctl`, add `--timeout`. With or without that limit, `runnyctl` and the app stop waiting in two cases:
+By default, `runnyctl` doesn't limit the whole drain, because a job can run for hours. To set a limit, add `--timeout`. With or without that limit, `runnyctl` stops waiting in two cases:
 
 - **The drain stops making progress for 90 seconds.** The daemon increases `drain_seq` whenever a slot changes state. This limit applies only after every slot has paused or is wedged, and not while the daemon is waiting for someone to fix the config file.
 - **The old daemon is gone, and no new one answers within 90 seconds.**
@@ -107,7 +106,7 @@ By default, `runnyctl` and the app don't limit the whole drain, because a job ca
 
 A running daemon can't tell whether a newer version will accept its config. `runnyd -test-config <path>` asks the new binary instead. It checks the file, the GitHub App's private key, the image names, the macOS guest limit, and the runner name length. All of these checks are local, so `-test-config` works during a GitHub outage. On macOS, the reload that follows also contacts GitHub and the image registry, and the daemon rejects it if either check fails.
 
-It prints JSON that `runnyctl` and the app read. Keep the format stable, because the two programs can be different versions:
+`-test-config` prints JSON that `runnyctl` reads. Keep the format stable, because `runnyctl` and `runnyd` can be different versions:
 
 ```json
 { "status": "warn", "errors": [], "warnings": [{ "kind": "…", "message": "…" }] }

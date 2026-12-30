@@ -40,11 +40,11 @@ func execConfigTest(ctx context.Context, targetPath, configPath string) bool {
 // deferralPlistPath returns the file naming the respawn target to consult for
 // parse-deferral, or "" when there is none to consult -- either because this is
 // not the system daemon, or because the platform has no staged-newer-binary
-// state at all (systemRespawnTargetPath). Deferral is
-// system-daemon-only: a per-user agent respawns from a bundle-relative
-// BundleProgram, not this plist, so consulting it would test the wrong binary
-// (mirrors respawn.TargetVersion's home guard, respawn.go). An empty path is the
-// non-system signal parseDeferralCheck reads to leave the failure unchanged.
+// state at all (systemRespawnTargetPath). Only the system daemon can defer:
+// runnyd reads the respawn target only from the system daemon's plist, which
+// names the wrong binary for a per-user agent. respawn.TargetVersion checks the
+// home for the same reason. An empty path is the non-system signal
+// parseDeferralCheck reads to leave the failure unchanged.
 func deferralPlistPath(dir home.Dir) string {
 	if dir.String() != home.SystemHomeDir {
 		return ""

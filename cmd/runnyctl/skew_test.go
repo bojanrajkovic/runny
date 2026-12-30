@@ -12,11 +12,10 @@ import (
 	runnyv1 "github.com/bojanrajkovic/runny/proto/runny/v1"
 )
 
-// The version-skew taxonomy, the Go mirror of the app's SkewVerdictTests. The
-// load-bearing correction is normalization: the daemon publishes a suffixed
-// label (0.6.0-beta.<sha>) while a release CLI shares the same core, so a same-
-// commit pair must compare equal and stay quiet. Pure, so every branch is pinned
-// without a live daemon.
+// TestVersionSkew checks each skew case. The daemon publishes a suffixed label
+// (0.6.0-beta.<sha>), and a release CLI shares its x.y.z core. versionSkew
+// compares only the cores, so a CLI and daemon built from the same commit don't
+// trigger a warning.
 func TestVersionSkew(t *testing.T) {
 	cases := []struct {
 		name                       string

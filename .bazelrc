@@ -14,13 +14,13 @@ common:ci --announce_rc
 common:ci --color=yes
 common:ci --lockfile_mode=error
 
-# Build darwin code for the supported host floor (the README and
-# apps/Runny/BUILD's minimum_os_version), not the build machine's SDK. Without
-# this flag, clang targets the SDK's macOS version and imports every
-# Virtualization.framework symbol strongly. dyld then refuses to start runnyd
-# on an older host whenever vz uses a newer API. After a vz bump or a floor change,
-# check `xcrun dyld_info -imports bazel-bin/cmd/runnyd/runnyd_/runnyd`: every
-# symbol newer than the floor must show [weak-import].
+# Build darwin code for the oldest macOS version that runny supports (see the
+# README), not for the build machine's SDK version. Without this flag, clang
+# targets the SDK's macOS version and imports every Virtualization.framework
+# symbol strongly. dyld then refuses to start runnyd on an older host whenever vz
+# uses a newer API. After a vz bump or a change to the minimum version, check
+# `xcrun dyld_info -imports bazel-bin/cmd/runnyd/runnyd_/runnyd`: every symbol
+# newer than the minimum must show [weak-import].
 build:macos --macos_minimum_os=15.0
 
 # Windows defaults to RUNFILES_MANIFEST_ONLY (no physical runfiles tree),
@@ -34,16 +34,6 @@ build:windows --enable_runfiles
 # unsynchronized-shared-state bugs the FSM's goroutine-per-slot design is prone
 # to. Both pure-Go and cgo (vz) packages support -race on the build hosts.
 test:race --@rules_go//go/config:race
-
-# Coverage. rules_apple's macOS link action doesn't wire in the profile
-# runtime that --collect_code_coverage's compile-side instrumentation needs
-# (a rules_apple/rules_swift gap, not a bug in our BUILD files): without it,
-# linking any target that pulls in RunnyLib or its SwiftNIO deps fails with
-# undefined __llvm_profile_runtime / llvm_gcda_* symbols. --coverage on the
-# link step pulls in libclang_rt.profile, which provides both symbol sets
-# (Swift's source-based counters and the gcov-style ones SwiftNIO's vendored
-# C targets emit) from the same archive.
-coverage --linkopt=--coverage
 
 # Per-user overrides (gitignored); keep last so it wins.
 try-import %workspace%/user.bazelrc

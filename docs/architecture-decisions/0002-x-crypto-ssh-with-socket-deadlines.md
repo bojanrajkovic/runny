@@ -29,4 +29,4 @@ runnyd clears the deadline after the handshake.
 ## Rejected alternatives
 
 - **Running `ssh` or `sshpass`.** `ConnectTimeout` covers the TCP connection, the banner, and the key exchange, but not authentication. Child processes can also leak, and runnyd would have to parse their output.
-- **`swift-nio-ssh`.** See [ADR-0001](0001-go-daemon-swift-app-only.md).
+- **`swift-nio-ssh`.** See [ADR-0001](0001-go-daemon-and-cli.md).

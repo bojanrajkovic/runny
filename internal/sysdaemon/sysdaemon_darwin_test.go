@@ -52,8 +52,8 @@ func TestPlist(t *testing.T) {
 
 func TestResolveRunnydPath(t *testing.T) {
 	cases := map[string]string{
-		"/opt/homebrew/bin/runnyctl":                      "/opt/homebrew/bin/runnyd",
-		"/Applications/Runny.app/Contents/MacOS/runnyctl": "/Applications/Runny.app/Contents/MacOS/runnyd",
+		"/opt/homebrew/bin/runnyctl":        "/opt/homebrew/bin/runnyd",
+		"/usr/local/libexec/runny/runnyctl": "/usr/local/libexec/runny/runnyd",
 	}
 	for in, want := range cases {
 		if got := ResolveRunnydPath(in); got != want {

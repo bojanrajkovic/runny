@@ -25,7 +25,3 @@ component_management:
       name: vm (needs a live guest)
       paths:
         - "^internal/vm/.*"
-    - component_id: app
-      name: Runny.app
-      paths:
-        - "^apps/.*"

@@ -78,18 +78,18 @@ func vmnetInterfaceUp() bool {
 // localNetworkGrant classifies this process's Local Network (TCC) access for the
 // status-published GetStatusResponse.local_network_grant. It is the same probe
 // localNetworkReach runs (no vmnet → can't tell; vmnet up → reachable or denied),
-// shaped for the app's proactive grant card rather than the doctor's (ok, detail)
-// pair, plus the launch-context short-circuit below. macOS exposes no API to read
-// a process's own grant, so the reachability arm has no "definitely never granted"
-// state: until a vmnet interface exists the honest answer is UNKNOWN, which the
-// app treats as "prompt may be pending".
+// but it returns a grant value for status clients, and it checks the launch
+// context first. macOS exposes no API to read a process's own grant, so the
+// reachability arm has no "definitely never granted" state: until a vmnet
+// interface exists the honest answer is UNKNOWN, which runnyctl reports as
+// unconfirmed.
 func localNetworkGrant() runnyv1.LocalNetworkGrant {
 	// A self-daemonized / orphaned daemon would read DENIED from the live probe
-	// once a vmnet interface is up, but DENIED makes runnyctl and the app render a
-	// "grant Local Network in System Settings" remediation that cannot fix a daemon
+	// once a vmnet interface is up, but DENIED makes runnyctl print a
+	// "grant it Local Network access" remediation that cannot fix a daemon
 	// launchd did not start. Report the distinct SELF_DAEMONIZED instead —
 	// unconditionally, since the probe would otherwise return DENIED post-vmnet —
-	// so the clients render the launch-context remediation (start via launchd or
+	// so runnyctl prints the launch-context remediation (start via launchd or
 	// run foreground); the same cause is on the local-network doctor check
 	// (orphanedDenyDetail) and the startup log.
 	if launchContextNow() == launchOrphaned {
@@ -110,9 +110,9 @@ func localNetworkGrant() runnyv1.LocalNetworkGrant {
 	default:
 		// A dial TIMEOUT (or any non-routing error) is NOT the TCC-denial
 		// signature — the gateway may just be slow to answer right at guest boot.
-		// Reporting DENIED here would pop a false red "access denied" card for a
-		// grant that is actually fine; UNKNOWN shows the soft "may be pending" card
-		// and self-corrects on the next sample.
+		// Reporting DENIED here would raise a false alarm about a grant that is
+		// actually fine; UNKNOWN prints the softer "unconfirmed" note and
+		// self-corrects on the next sample.
 		return runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN
 	}
 }
@@ -126,26 +126,25 @@ const localNetworkSampleInterval = 15 * time.Second
 // the verdict, so the status snapshot reads a cached value rather than blocking
 // every WatchStatus tick on a probe dial. The grant changes only when the user
 // grants/revokes the TCC permission or a vmnet interface appears (first guest
-// boot), so a coarse cadence stays responsive for the app's grant card while
-// keeping every status response non-blocking.
+// boot), so sampling every localNetworkSampleInterval is often enough.
 type localNetworkSampler struct {
 	grant atomic.Int32 // a runnyv1.LocalNetworkGrant, int32 for atomic access
 	// onChange, if set, fires whenever a sample CHANGES the cached value (including
 	// the first sample off the zero value). Wired to the server's watch fan-out so
-	// a grant change reaches the app at once instead of waiting out the 30s
-	// heartbeat — the proactive card must land before the first guest dial fails.
+	// a grant change reaches status watchers at once instead of waiting out the 30s
+	// heartbeat — the warning must land before the first guest dial fails.
 	onChange func()
 }
 
 // read returns the most recently sampled grant. UNSPECIFIED until the first
-// sample lands (the int32 zero value), which the app renders as no affordance.
+// sample lands (the int32 zero value), and runnyctl then omits the local network
+// line.
 func (s *localNetworkSampler) read() runnyv1.LocalNetworkGrant {
 	return runnyv1.LocalNetworkGrant(s.grant.Load())
 }
 
 // set stores a sampled value and notifies watchers only when it actually changed,
-// so a steady grant doesn't spam the fan-out while a real transition reaches the
-// app promptly.
+// so a steady grant doesn't send repeated updates.
 func (s *localNetworkSampler) set(v int32) {
 	if s.grant.Swap(v) != v && s.onChange != nil {
 		s.onChange()

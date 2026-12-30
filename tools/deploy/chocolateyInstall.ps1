@@ -3,9 +3,8 @@
 # Restarts the runnyd service only if chocolateyBeforeModify.ps1 stopped it for
 # this upgrade. A fresh install leaves no flag and no registered service, so
 # nothing starts: the package deliberately does not register a service, that is
-# `runnyctl install-daemon`'s job (ADR-0023's privilege boundary — installing a
-# system daemon is an explicit, elevated operator action, not a side effect of
-# unpacking a package).
+# `runnyctl install-daemon`'s job (installing a system daemon is an explicit,
+# elevated operator action, not a side effect of unpacking a package).
 #
 # The service's registered binary path (lib\runny\tools\runnyd.exe) is stable
 # across upgrades, so nothing needs re-registering — the new bytes are simply at

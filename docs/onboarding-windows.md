@@ -8,7 +8,7 @@ You need:
 - An x64 processor. We also publish an ARM64 `.zip` file, but we haven't tested it.
 - An elevated (administrator) PowerShell prompt for steps 1, 3, and 5.
 
-On Windows, runny runs Linux and Windows guests. There's no desktop app, so you manage runny with the `runnyctl` command.
+On Windows, runny runs Linux and Windows guests. You manage it with the `runnyctl` command.
 
 | | Linux guests | Windows guests |
 | --- | --- | --- |

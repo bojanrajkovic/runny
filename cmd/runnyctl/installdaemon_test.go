@@ -75,12 +75,12 @@ func TestPerUserAgentGuard(t *testing.T) {
 	const target = "gui/501/com.coderinserepeat.runnyd"
 
 	// A registered per-user agent: refuse, naming the operator, the target, and the
-	// bootout remedy. No warning (a refusal is not a proceed).
+	// ways to remove the agent. No warning (a refusal is not a proceed).
 	refuse, warning := perUserAgentGuard(op, target, launchd.Registered)
 	if refuse == nil {
 		t.Fatal("a registered per-user agent must refuse the install")
 	}
-	for _, want := range []string{op, target, "bootout"} {
+	for _, want := range []string{op, target, "bootout", "brew uninstall --cask runny-app"} {
 		if !strings.Contains(refuse.Error(), want) {
 			t.Errorf("refusal %q must name %q", refuse.Error(), want)
 		}

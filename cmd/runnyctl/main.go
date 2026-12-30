@@ -1,5 +1,5 @@
 // runnyctl is the control CLI for runnyd, speaking runny.v1 over the daemon's
-// unix socket. It is a deliberately equal peer of RunnyBar.
+// unix socket.
 package main
 
 import (
@@ -138,12 +138,11 @@ func shouldHint(err error, daemonAnswered bool) bool {
 }
 
 // connHint augments a transport/dial-time gRPC Unavailable with a home-aware
-// hint naming the resolved socket, giving runnyctl the same diagnostic the app's
-// connection card shows. socketExists distinguishes a missing socket (daemon
-// down, or serving a different home) from a present-but-silent one (daemon hung
-// or still starting). It assumes the caller has already decided to hint via
-// shouldHint; a non-Unavailable or nil error still passes through unchanged so
-// the function is total.
+// hint naming the resolved socket. socketExists distinguishes a missing socket
+// (daemon down, or serving a different home) from a present-but-silent one
+// (daemon hung or still starting). It assumes the caller has already decided to
+// hint via shouldHint; a non-Unavailable or nil error still passes through
+// unchanged so the function is total.
 func connHint(err error, socketPath string, socketExists bool) error {
 	if status.Code(err) != codes.Unavailable {
 		return err
@@ -197,12 +196,12 @@ const (
 )
 
 // localNetworkNote returns an operator-facing line for the daemon's live Local
-// Network (TCC) grant, or "" when no affordance is warranted. It mirrors the
-// app's grant card for the headless channel: SELF_DAEMONIZED and DENIED (runnyd
-// can't reach the guest subnet) are loud — but with DISTINCT remediations, since
-// toggling the TCC grant cannot fix a mislaunched daemon — UNKNOWN is a proactive
-// heads-up that the grant is pending confirmation, and REACHABLE / UNSPECIFIED
-// (old or non-darwin daemon) stay quiet so routine status output isn't cluttered.
+// Network (TCC) grant, or "" when there's nothing to report.
+// SELF_DAEMONIZED and DENIED (runnyd can't reach the guest subnet) are loud —
+// but with DISTINCT remediations, since toggling the TCC grant cannot fix a
+// mislaunched daemon — UNKNOWN is a proactive heads-up that the grant is pending
+// confirmation, and REACHABLE / UNSPECIFIED (old or non-darwin daemon) stay
+// quiet so routine status output isn't cluttered.
 func localNetworkNote(g runnyv1.LocalNetworkGrant) string {
 	switch g {
 	case runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_SELF_DAEMONIZED:

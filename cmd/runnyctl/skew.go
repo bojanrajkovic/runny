@@ -9,11 +9,11 @@ import (
 )
 
 // versionSkew classifies the skew between this runnyctl and the runnyd it dials,
-// returning a one-line warning and whether to print it. Warn, never refuse — the
-// CLI mirror of the app's skew verdict: a runnyctl that came from the .app bundle
-// can lag a brew-managed runnyd on a shared host. Two independent axes, neither
-// implied by the other:
-//   - version mismatch: the normalized x.y.z cores differ (the shared-host case).
+// returning a one-line warning and whether to print it. A skew is only a
+// warning, because the versions differ after every upgrade until the daemon
+// restarts. versionSkew checks for two kinds of skew, and neither implies the
+// other:
+//   - version mismatch: the normalized x.y.z cores differ.
 //   - protocol behind: the cores match but the daemon's protocol is below what
 //     this CLI's stubs expect — the upgrade window the matched cores hide; '<',
 //     not '!=', so a newer daemon serving an older CLI never warns.

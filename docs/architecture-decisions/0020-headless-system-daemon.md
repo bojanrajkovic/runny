@@ -4,7 +4,7 @@
 
 ## Context
 
-The app's LaunchAgent needs someone to log in to the desktop, which doesn't suit a server. The obstacle seemed to be macOS's Local Network permission, which runnyd needs to reach its guests.
+A LaunchAgent is a program that launchd runs for one user, and it starts only when that user logs in to the desktop. On a server, usually nobody does. The obstacle seemed to be macOS's Local Network permission, which runnyd needs to reach its guests.
 
 macOS gives that permission automatically to any daemon that launchd starts from the system domain, whatever account it uses. A LaunchAgent has to ask the user.
 
@@ -12,7 +12,9 @@ macOS gives that permission automatically to any daemon that launchd starts from
 
 **`sudo runnyctl install-daemon` installs a LaunchDaemon, a program that launchd starts at boot, that runs as `_runny`.** This account has no login shell or home folder. Only the installation needs root.
 
-**The daemon keeps everything in `/Library/Application Support/runny`.** The daemon uses this folder if it owns it. `runnyctl` and the app use it if it exists. No setting can make them disagree.
+**The daemon keeps everything in `/Library/Application Support/runny`.** `runnyd` uses this folder if its account owns the folder. `runnyctl` uses this folder if the folder exists.
+
+**The daemon's folder can't be configured.** The system daemon uses `/Library/Application Support/runny`, and a user's daemon uses `~/.runny`. If people could change the folder, `runnyctl` and the daemon could look in different places.
 
 **Access control entries let the operator, the person who manages runny on this host, work without `sudo`.** The folder belongs to `_runny`, and by default only `_runny` can open it. Two entries add the access that's missing:
 
@@ -32,6 +34,6 @@ macOS gives that permission automatically to any daemon that launchd starts from
 
 ## Consequences
 
-- Uninstalling deletes the folder. If it stayed, `runnyctl` and the app would keep using it instead of a user's daemon, and the App key would stay on disk.
+- Uninstalling deletes the folder. If the folder stayed, `runnyctl` would keep using it and couldn't connect to a user's daemon. The App key would also stay on disk.
 - The Homebrew formula only delivers the programs. You install the service with `runnyctl`.
 - The service points to Homebrew's stable link, not to a versioned folder, so it still works after `brew upgrade`.

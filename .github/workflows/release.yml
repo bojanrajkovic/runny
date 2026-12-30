@@ -10,8 +10,6 @@
 # Signing and notarization are Bazel genrule targets (tools/sign/sign.bzl):
 #   codesign_binary  → //cmd/runnyd:runnyd_signed  (Developer ID + hardened runtime + timestamp)
 #   notarize_binary  → //cmd/runnyd:runnyd_notarized (notarytool submit --wait; output identical to input)
-#   codesign_app/notarize_app/app_dmg/notarize_dmg
-#                    → //apps/Runny:Runny_notarized_dmg (signed, notarized, stapled app in a stapled dmg)
 #
 # When BUILD_CERTIFICATE_BASE64 is absent the build falls back to ad-hoc
 # signing and skips notarization — both graceful-skip paths live in the
@@ -53,7 +51,6 @@ jobs:
     outputs:
       version: ${{ steps.package.outputs.version }}
       sha256: ${{ steps.package.outputs.sha256 }}
-      dmg_sha256: ${{ steps.package.outputs.dmg_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,16 +115,11 @@ jobs:
           # Developer ID when the cert is present; '-' (ad-hoc) otherwise.
           # The identity is read from the keychain after import — never hardcoded.
           CODESIGN_IDENTITY: ${{ steps.import-cert.outputs.codesign_identity || '-' }}
-        # --embed_label feeds apple_bundle_version so the app's
-        # CFBundleShortVersionString/CFBundleVersion match the release tag.
         run: |
-          VERSION="$(mise x -- tools/version.sh)"
           mise x -- bazel build --config=ci --config=release \
             --action_env="CODESIGN_IDENTITY=$CODESIGN_IDENTITY" \
             --config=notarize \
-            --embed_label="$VERSION" \
-            //cmd/runnyd:runnyd_notarized //cmd/runnyctl:runnyctl_notarized \
-            //apps/Runny:Runny_notarized_dmg
+            //cmd/runnyd:runnyd_notarized //cmd/runnyctl:runnyctl_notarized
 
       # Remove the temp keychain whether the build succeeded or failed.
       - name: remove signing keychain
@@ -150,9 +142,6 @@ jobs:
           tar -C dist -czf "runny_${VERSION}_darwin_arm64.tar.gz" runnyd runnyctl
           shasum -a 256 "runny_${VERSION}_darwin_arm64.tar.gz" > "runny_${VERSION}_darwin_arm64.tar.gz.sha256"
           echo "sha256=$(cut -d' ' -f1 < "runny_${VERSION}_darwin_arm64.tar.gz.sha256")" >> "$GITHUB_OUTPUT"
-          cp bazel-bin/apps/Runny/Runny_notarized_dmg.dmg "Runny_${VERSION}.dmg"
-          shasum -a 256 "Runny_${VERSION}.dmg" > "Runny_${VERSION}.dmg.sha256"
-          echo "dmg_sha256=$(cut -d' ' -f1 < "Runny_${VERSION}.dmg.sha256")" >> "$GITHUB_OUTPUT"
 
       # Windows hosts are a runner target too (ADR-0026), and runnyd/runnyctl
       # already cross-compile clean for both windows/amd64 and windows/arm64 —
@@ -205,12 +194,11 @@ jobs:
             runny_*.tar.gz
             runny_*.zip
             runny.*.nupkg
-            Runny_*.dmg
       - name: attach to release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" runny_*.tar.gz runny_*.sha256 runny_*.zip runny.*.nupkg runny.*.nupkg.sha256 Runny_*.dmg Runny_*.dmg.sha256
+        run: gh release upload "$TAG" runny_*.tar.gz runny_*.sha256 runny_*.zip runny.*.nupkg runny.*.nupkg.sha256
 
   homebrew:
     name: update tap formula
@@ -239,7 +227,7 @@ jobs:
           private-key: ${{ secrets.RELEASER_APP_PRIVATE_KEY }}
           owner: bojanrajkovic
           repositories: homebrew-tap
-          # tap repo contents write (formula + cask) — without this the token
+          # tap repo contents write (formula) — without this the token
           # inherits every permission the App installation has.
           permission-contents: write
       - name: update tap formula
@@ -250,36 +238,29 @@ jobs:
           REPO: ${{ github.repository }}
           VERSION: ${{ needs.artifacts.outputs.version }}
           SHA: ${{ needs.artifacts.outputs.sha256 }}
-          DMG_SHA: ${{ needs.artifacts.outputs.dmg_sha256 }}
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           export URL="https://github.com/${REPO}/releases/download/${TAG}/runny_${VERSION}_darwin_arm64.tar.gz"
-          export DMG_URL="https://github.com/${REPO}/releases/download/${TAG}/Runny_${VERSION}.dmg"
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/bojanrajkovic/homebrew-tap.git" tap
-          mkdir -p tap/Formula tap/Casks
+          mkdir -p tap/Formula
 
           # A GitHub pre-release (manual beta tag, ADR-0010) renders the
-          # opt-in beta formula/cask instead of the default pair, so
+          # opt-in beta formula instead of the default one, so
           # publishing a beta never clobbers what `brew install runny`
           # resolves to.
           if [ "$PRERELEASE" = "true" ]; then
             FORMULA_TMPL=tools/deploy/runny-beta.rb.tmpl
             FORMULA_REL=Formula/runny-beta.rb
-            CASK_TMPL=tools/deploy/runny-app-beta.rb.tmpl
-            CASK_REL=Casks/runny-app-beta.rb
           else
             FORMULA_TMPL=tools/deploy/runny.rb.tmpl
             FORMULA_REL=Formula/runny.rb
-            CASK_TMPL=tools/deploy/runny-app.rb.tmpl
-            CASK_REL=Casks/runny-app.rb
           fi
 
-          # Render the reviewed templates; only the listed vars are substituted per template
+          # Render the reviewed template; only the listed vars are substituted
           # so Ruby's own #{...} interpolations pass through untouched.
           envsubst '${VERSION} ${URL} ${SHA}' < "$FORMULA_TMPL" > "tap/$FORMULA_REL"
-          envsubst '${VERSION} ${DMG_URL} ${DMG_SHA}' < "$CASK_TMPL" > "tap/$CASK_REL"
           cd tap
-          git add "$FORMULA_REL" "$CASK_REL"
+          git add "$FORMULA_REL"
           git -c user.name="runny-release[bot]" -c user.email="noreply@coderinserepeat.com" \
             commit -m "runny ${VERSION}"
           # Explicit target: cloning an empty tap can leave the local branch

@@ -199,8 +199,8 @@ func TestTestConfigVerdictJSONIsStableContract(t *testing.T) {
 		}
 	}
 
-	// An ok verdict must marshal empty arrays, not null — the cross-language
-	// decoders (Swift app, runnyctl) expect arrays.
+	// An ok verdict must marshal empty arrays, because the JSON format never
+	// uses null for them.
 	okJSON, err := json.Marshal(verdictFor(t, validConfigYAML(t, 1, "ok"), bigHost))
 	if err != nil {
 		t.Fatal(err)

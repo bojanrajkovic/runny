@@ -8,13 +8,11 @@ After an upgrade puts a new `runnyd` on disk, the old one keeps running until it
 
 ## Decision
 
-**The new `runnyd` checks the config with `-test-config`.** The app and `runnyctl upgrade-daemon` run it before they restart the daemon. The result is `ok`, `warn`, or `error`, in a JSON format that has to stay stable because the programs can have different versions.
+**The new `runnyd` checks the config with `-test-config`.** `runnyctl upgrade-daemon` runs this check before it restarts the daemon. The result is `ok`, `warn`, or `error`, in a JSON format that has to stay stable because `runnyctl` and `runnyd` can be different versions.
 
 **The check uses only local information.** It works while GitHub or the registry is down. The reload that follows still contacts both, and the old daemon rejects the reload if either check fails. The check does read the App's private key, because the daemon can't start without it.
 
 **A warning means that the config loads but looks wrong.** The check warns when the slots together ask for more CPU or memory than the host has, or when a time limit is very short.
-
-**The app updates its own daemon when the result is `ok`.** The update waits for running jobs, so it's safe without asking. A setting turns this off. If the result is `warn`, the app asks someone to confirm the update. If it's `error`, the app doesn't update the daemon.
 
 **An operator updates a system daemon with `runnyctl upgrade-daemon`.** The daemon never replaces itself. When a newer version is installed, the daemon logs a message, and `runnyctl` prints a warning.
 

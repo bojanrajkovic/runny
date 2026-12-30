@@ -6,11 +6,7 @@
 2. Run `pnpm install` to install the commit message checker.
 3. Run `lefthook install` to install the git hooks.
 
-On macOS, the Command Line Tools are enough to build the daemon. Building the app requires the full version of Xcode, but you don't need to open Xcode. Without Xcode, exclude the app:
-
-```sh
-bazel build -- //... -//apps/... -//proto/runny/v1:runnyv1_swift_proto
-```
+On macOS, you also need Apple's Command Line Tools.
 
 On Windows, run `git config --global core.autocrlf false` before you clone. Otherwise Git changes the line endings in test files, and changing the setting later doesn't repair them.
 
@@ -23,8 +19,6 @@ On Windows, run `git config --global core.autocrlf false` before you clone. Othe
 | `bazel run //tools/format` | Format the code. |
 | `bazel run //:gazelle` | Update BUILD files after you change imports. |
 | `bazel run //tools/configschema -- -write` | Update `config.schema.json` after you change the `home.Config` struct. A test fails while the file is out of date. |
-
-On Linux and Windows, add `-- //... -//apps/Runny/...` to the build and test commands. The app builds only on macOS.
 
 ## Dependency workflow
 
@@ -75,7 +69,7 @@ GOOS=windows go vet ./internal/opacl/
 To run the tests on a Windows host:
 
 ```sh
-bazel --output_base=C:/b test --config=ci --test_env=USERPROFILE -- //... -//apps/Runny/...
+bazel --output_base=C:/b test --config=ci --test_env=USERPROFILE //...
 ```
 
 `--output_base` keeps paths under the Windows length limit. Use a forward slash, because Git Bash removes the backslash from `C:\b`. `--test_env=USERPROFILE` passes your home directory to the tests.
@@ -116,14 +110,13 @@ Follow these rules when you change a workflow:
 
 ### Codesigning tiers
 
-- **Ad hoc:** used for local builds, pull requests, and `main`. The daemon can boot guests, but macOS blocks the app when someone downloads it.
+- **Ad hoc:** used for local builds, pull requests, and `main`. The daemon can boot guests, but Apple can't notarize the binaries.
 - **Developer ID:** used for releases. Apple also notarizes the result. The certificate and notary key are secrets in the `release` environment, and `tools/setup-secrets.sh` uploads them. If the certificate is missing, the release gets an ad hoc signature. If the notary key is missing, the release isn't notarized.
 
 ### Before a release
 
-CI can't check how macOS treats a downloaded app. Test the notarized `.dmg` on a clean Mac that runs the oldest supported macOS version:
+CI can't check how macOS treats a release build. Test the notarized binaries on a clean Mac that runs the oldest supported macOS version:
 
-1. Disconnect from the network, then run `spctl -a -vv Runny.app`. It must print `accepted` and `source=Notarized Developer ID`.
-2. Open the app. macOS must not block it.
-3. Reconnect, install the daemon from the app, and boot a guest. The Local Network prompt must name `runnyd`.
-4. Install a newer build over this one. macOS must not ask for Local Network access again.
+1. Run `spctl -a -vv -t install runnyd`, then the same command for `runnyctl`. Each must print `accepted` and `source=Notarized Developer ID`.
+2. Install the daemon with `runnyctl install-daemon --user`, and boot a guest. The Local Network prompt must name `runnyd`.
+3. Install a newer build over this one. macOS must not ask for Local Network access again.

@@ -85,8 +85,6 @@ Two `runnyctl` commands need root or an elevated prompt: `install-daemon` and `u
 
 On macOS, this protection works only while root owns `/Library/Application Support`, which is the default. If another account could write there, it could replace the runny folder.
 
-The Runny app never asks for an administrator password and has no helper that runs as root. [ADR-0023](architecture-decisions/0023-app-non-privileged-boundary.md) explains why.
-
 ## Network connections
 
 The daemon doesn't listen on a network port. It connects to:
@@ -95,8 +93,6 @@ The daemon doesn't listen on a network port. It connects to:
 - your image registry
 - its guests, over SSH
 - your OpenTelemetry collector, if you configure one. The data includes job names, and excludes tokens and keys. With an `http://` endpoint, the daemon sends the data unencrypted.
-
-When the Runny app starts, and once a day after that, it asks GitHub for the latest version. The request contains no credentials. To turn this off, use **Settings → Updates**.
 
 ## Supply chain
 

@@ -175,3 +175,14 @@ func TestUserAgentUninstallRemovesThePlistAndKeepsTheHome(t *testing.T) {
 		t.Errorf("Uninstall must keep the config: %v", err)
 	}
 }
+
+func TestUserAgentUninstallLeavesAnAgentItDidNotInstallRunning(t *testing.T) {
+	r := &recordedRun{printLoaded: true}
+	a, _ := newTestUserAgent(t, r)
+	if err := a.Uninstall(context.Background()); err != nil {
+		t.Fatalf("Uninstall: %v", err)
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("Uninstall must not run launchctl when its plist is missing; ran %v", r.calls)
+	}
+}

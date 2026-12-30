@@ -222,7 +222,7 @@ Until the config is valid, the daemon exits, and launchd keeps restarting it. Wh
 - **`/Library/Application Support/runny` exists.** While that folder exists, `runnyctl` connects only to the system daemon.
 - **The Runny app already installed the agent.** Turn the daemon off in the app first.
 
-To remove the agent, run `runnyctl uninstall-daemon --user`. The command ends any running job, but it keeps `~/.runny`.
+To remove the agent, run `runnyctl uninstall-daemon --user`. The command ends any running job, but it keeps `~/.runny`. It removes only an agent that `runnyctl` installed, so an agent that the Runny app installed keeps running.
 
 ### The Runny app
 

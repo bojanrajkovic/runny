@@ -100,6 +100,13 @@ func (a *UserAgent) bootstrap(ctx context.Context) error {
 
 // Uninstall stops the agent and removes its plist. It keeps ~/.runny.
 func (a *UserAgent) Uninstall(ctx context.Context) error {
+	// Install always writes the plist. If the plist doesn't exist and an agent
+	// is loaded under this label, another program installed that agent, so
+	// leave it running.
+	if _, err := os.Stat(a.PlistPath()); errors.Is(err, fs.ErrNotExist) {
+		a.log("%s doesn't exist, so runnyctl skipped the uninstall", a.PlistPath())
+		return nil
+	}
 	// bootout exits nonzero both when the job isn't loaded and when it can't
 	// stop the job, so check the job itself.
 	_, _ = a.run(ctx, "/bin/launchctl", "bootout", a.target())

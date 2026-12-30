@@ -180,8 +180,8 @@ func deleteEndpointAndScrub(ctx bounded.Context, ep reapEndpoint, label string) 
 // completion regardless. So a slow-but-healthy HNS would otherwise delete the
 // endpoint a moment after we returned, and nothing would ever scrub its rows --
 // reapPriorSystem early-returns when the endpoint is already gone, so no later
-// reap reaches the scrub either. HNS never clears those rows itself (see
-// internal/vm/CLAUDE.md), so they would accumulate one per boot cycle.
+// reap reaches the scrub either. HNS never clears those rows itself, so
+// they would accumulate one per boot cycle.
 func deleteAndScrub(ctx bounded.Context, del func() error, mac string) error {
 	_, err := awaitBounded(ctx, func() (struct{}, error) { return struct{}{}, del() },
 		func(struct{}) { scrubNeighborEntry(mac) })

@@ -130,7 +130,7 @@ final class ActivationCoordinator {
     /// MenuBarExtra(.window) has no public programmatic dismissal —
     /// @Environment(\.dismiss) is a no-op inside it. Closing the hosting
     /// panel directly is the minimal shim (vs. a third-party package).
-    /// Sharp edge documented in apps/Runny/CLAUDE.md; revisit each macOS.
+    /// When a new macOS version adds a public API for this, use that instead.
     func dismissMenuBarPanel() {
         for window in NSApp.windows
             where window.className.contains("MenuBarExtraWindow")

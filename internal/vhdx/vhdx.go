@@ -30,8 +30,7 @@ const (
 
 	// minSourceSize is CreateVirtualDisk's undocumented minimum
 	// MaximumSize — verified empirically on real hardware (2 MiB fails, 3
-	// MiB succeeds, independent of BlockSizeInBytes); not stated anywhere
-	// in Microsoft's docs. See internal/vhdx/CLAUDE.md.
+	// MiB succeeds, independent of BlockSizeInBytes).
 	minSourceSize = 3 * 1024 * 1024
 
 	// copyBufferSize sizes copyPayload's transfer buffer. The stdlib
@@ -140,7 +139,7 @@ func (winioBackend) closeHandle(handle syscall.Handle) error {
 // single bounded syscall, no polling. child must NOT end up NTFS-sparse —
 // Hyper-V rejects sparse VHDX files — and it doesn't: go-winio's
 // CreateDiffVhd sets no sparse flag, confirmed empirically (see
-// internal/vhdx/CLAUDE.md). Also grants the VM group access to both parent
+// winioBackend.createDifferencing). Also grants the VM group access to both parent
 // (read) and child (read-write) — without it, a bare compute system's Start
 // fails once it tries to actually attach the chain.
 func CreateDifferencing(child, parent string) error {

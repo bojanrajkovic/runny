@@ -54,7 +54,7 @@ if ((Test-Path $configPath) -and (Test-Path $newBinary)) {
             'ok' { Write-Host "runny: the upgraded binary accepts $configPath." }
             'warn' {
                 Write-Host "runny: the upgraded binary accepts $configPath with warnings:"
-                $verdict.warnings | ForEach-Object { Write-Host "  - $($_.detail)" }
+                $verdict.warnings | ForEach-Object { Write-Host "  - $($_.message)" }
             }
             default {
                 Write-Warning "runny: the upgraded binary REJECTS $configPath -- it will crash-loop until this is fixed:"

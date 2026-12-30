@@ -65,7 +65,7 @@ crashed actor is precisely the failure mode the project forbids.
 
 The hold budget is sized as a standalone healthy magnitude — long enough for an
 operator to free disk — not derived from any other budget, per the
-[bounds principle](../architecture/bounds.md).
+[time limit rules](../architecture/runnyd.md#time-limits).
 
 ## Rejected alternatives
 

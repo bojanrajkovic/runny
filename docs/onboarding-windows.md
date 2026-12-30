@@ -48,9 +48,18 @@ Build one with **[runny-images](https://github.com/bojanrajkovic/runny-images)**
 — the image factory, which produces a curated Windows Server 2025 runner image
 packed as a tart-format OCI bundle, launcher included. Publish the result to
 any OCI registry you can reach and point `image:` at it.
-[docs/architecture/runnyd.md](architecture/runnyd.md)'s "Windows guests" section
-is the contract, if you would rather roll your own. If you are starting from
-Linux guests, skip all of it — start there, and come back.
+
+If you build your own image, it must:
+
+- run an OpenSSH server that runnyd can log in to
+- log in to a desktop session automatically, and run the launcher there as a
+  scheduled task
+- read `C:\actions-runner\.jitconfig` when it appears, delete the file, and pass
+  the config it contained to the runner with `--jitconfig`
+- redirect the runner's output to `C:\runny\runner.log`, and write its exit code
+  to `C:\runny\runner-exit.txt`
+
+If you're setting up Linux guests first, skip the Windows image for now.
 
 Both guest kinds boot as **bare Hyper-V compute systems** (ADR-0026), not
 classic Hyper-V VMs. The practical consequence is worth knowing before you go
@@ -221,9 +230,7 @@ query recipes.
 - **Editing config, troubleshooting, migration** → [docs/deploy.md](deploy.md).
   Apply an edit with `runnyctl edit-config` or `runnyctl reload`, never by
   killing the service.
-- **How it works** → [docs/architecture/](architecture/), and
-  [docs/architecture/runnyd.md](architecture/runnyd.md)'s "Windows guests"
-  section for the launcher hand-off.
+- **How it works** → [docs/architecture/runnyd.md](architecture/runnyd.md).
 - **Why it works that way** → [docs/architecture-decisions/](architecture-decisions/),
   ADR-0026 for the Hyper-V/HCS backend.
 - **Security posture** → [docs/security.md](security.md).

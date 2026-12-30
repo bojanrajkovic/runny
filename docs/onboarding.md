@@ -224,8 +224,7 @@ Apply the change with `runnyctl reload --reason "enable telemetry"`. Traces
 arrive as one span tree per runner cycle; metrics as `runny.*` instruments.
 [docs/deploy.md](deploy.md#enabling-otlp-telemetry) has the collector-pipeline
 caveats and a full set of PromQL query recipes;
-[docs/architecture/observability.md](architecture/observability.md) explains the
-design.
+[How runnyd works](architecture/runnyd.md#telemetry) explains the traces.
 
 ## Where to go next
 

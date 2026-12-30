@@ -28,8 +28,8 @@ Read the `CLAUDE.md` in the directory you're changing. It lists mistakes that th
 ## Rules the code depends on
 
 - **Every wait has a limit.** Calls to a guest or the network take a `bounded.Context`, which can't be created without a deadline or a progress check. Create SSH clients only through `internal/sshx`, because `ssh.Dial` can hang forever.
-- **Failures are visible.** When a guest breaks, record why, destroy it, and start another. Don't repair it in place. See `docs/architecture/no-silent-failure.md`.
-- **The app never asks for admin rights.** It manages only the user's own daemon. `runnyctl` handles anything that needs root. See `docs/architecture/privilege-boundary.md`.
+- **Failures are visible.** When a guest breaks, record why, destroy it, and start another. Don't repair it in place. See `docs/architecture/runnyd.md` § "What happens on failure".
+- **The app never asks for admin rights.** It manages only the user's own daemon. `runnyctl` handles anything that needs root. See `docs/architecture/runny-app.md` § "What the app may manage".
 - **Bazel generates the protobuf code, and builds the app without an Xcode project.** Don't commit generated protobuf code or an `.xcodeproj`.
 
 ## Commits and pull requests

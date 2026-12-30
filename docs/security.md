@@ -456,7 +456,7 @@ reload (a pull already in flight finishes on the credential it started with).
 
 `runnyd` makes outbound OTLP gRPC calls to a collector only when the operator
 configures `observability.otlp.endpoint`; the default is fully off. See
-[the observability architecture doc](architecture/observability.md) and
+[How runnyd works](architecture/runnyd.md#telemetry) and
 [ADR-0024](architecture-decisions/0024-observability-event-seam.md) for the
 event seam this exports. Its security posture:
 
@@ -509,7 +509,7 @@ The app raises **no** `administrator` prompt and runs no privileged helper, ever
 it owns only the user's `gui/` launchd domain. Installing the system daemon,
 writing any system path, and installing the CLI to `/usr/local/bin` are all
 `runnyctl`'s — the operator's — domain, never the app's
-([privilege-boundary.md](architecture/privilege-boundary.md),
+([what the app may manage](architecture/runny-app.md#what-the-app-may-manage),
 [ADR-0023](architecture-decisions/0023-app-non-privileged-boundary.md);
 [ADR-0018](architecture-decisions/0018-bundled-app-distribution.md) already
 rejected a root helper for the app surface). The app bundles `runnyd` and

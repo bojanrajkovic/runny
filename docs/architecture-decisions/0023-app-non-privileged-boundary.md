@@ -2,7 +2,7 @@
 
 **Status:** Accepted (2026-06-26)
 
-Enacts the [privilege-boundary](../architecture/privilege-boundary.md) principle
+Enacts the [app's privilege boundary](../architecture/runny-app.md#what-the-app-may-manage)
 and supersedes, in part, the app-privilege portions of
 [ADR-0018](0018-bundled-app-distribution.md),
 [ADR-0020](0020-headless-system-daemon.md), and
@@ -42,7 +42,7 @@ formula or the bundle. So every privileged path in the app is either redundant w
 **The app owns only the per-user `gui/` launchd domain and raises no
 administrator prompt, ever.** `system/`, root, and installing `runnyctl` to a
 system path are `runnyctl`'s domain. The principle and the full may/must-not list
-live in [privilege-boundary.md](../architecture/privilege-boundary.md); the
+live in [What the app may manage](../architecture/runny-app.md#what-the-app-may-manage); the
 enacting changes:
 
 - **Remove app-brokered system-daemon management** — install, uninstall, and the

@@ -1,40 +1,23 @@
-# ADR-0007: No .xcodeproj, ever — headless app packaging via rules_apple
+# ADR-0007: Build the app without an Xcode project
 
 **Status:** Accepted (2026-06-09)
 
-**Amended:** 2026-06-12 — the app (now Runny, ADR-0016) gained a full main
-window alongside the menu bar, flipping activation policy dynamically while
-it is open, and `Info.plist` is a checked-in file at `apps/Runny/Info.plist`
-rather than generated from the BUILD file. The no-.xcodeproj core stands
-unchanged.
-
 ## Context
 
-The RunnyBar app needs to build into a signed `.app` bundle. The conventional
-path is an Xcode project (hand-maintained or generated via Tuist/XcodeGen) and
-`xcodebuild`. The owner's constraint: never touch Xcode as an IDE.
+Most macOS apps are built from an Xcode project. We don't want to use Xcode as an editor, or to maintain a project file next to the Bazel build.
 
 ## Decision
 
-The app is pure SwiftUI (`MenuBarExtra`, macOS 13+) built headlessly:
-`swift_library` → `macos_application` (rules_apple), with Info.plist generated
-from the BUILD file (`LSUIElement: true` for menu-bar-only) and
-codesigning/entitlements as rule attributes. `rules_xcodeproj` is explicitly
-out of scope.
+The app is pure SwiftUI. Bazel compiles, signs, and packages it with `rules_apple`, Bazel's build rules for Apple platforms. The repository has no `.xcodeproj`, and nothing generates one.
 
-Xcode is an **SDK vendor only**: it must be installed on app-build hosts for
-the Swift toolchain and macOS SDK (`xcode-select`), but is never opened.
-Notably, the *daemon* side needs less — the 2026-06-09 vz spike compiled and
-signed cgo + Virtualization.framework with Command Line Tools alone.
-
-Editor story: SourceKit-LSP in any editor; `sourcekit-bazel-bsp` if
-cross-target completion ever matters. SwiftUI live previews are forfeited
-knowingly (they only existed inside Xcode).
+Machines that build the app still need Xcode installed, because it contains the Swift compiler and the macOS SDK.
 
 ## Rejected alternatives
 
-- **Tuist-generated project + xcodebuild**: adds a tool whose sole job is
-  generating an artifact this decision bans.
-- **SPM-only app**: `Package.swift` can produce an executable but not a
-  proper signed `.app` bundle with first-class Info.plist control.
-- **rules_xcodeproj**: an IDE convenience for an IDE we don't use.
+- **Tuist and `xcodebuild`.** Tuist's only job would be to generate the project that we don't want.
+- **Swift Package Manager alone.** It builds an executable, but not a signed app bundle with its own `Info.plist`.
+- **`rules_xcodeproj`.** It makes Bazel projects easier to use in Xcode, which we don't use.
+
+## Consequences
+
+- SwiftUI previews work only in Xcode, so we don't have them.

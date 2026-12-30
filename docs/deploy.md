@@ -684,7 +684,7 @@ runnyctl reload --reason "why"
 launchctl kill SIGHUP gui/$(id -u)/com.coderinserepeat.runnyd
 ```
 
-What happens (ADR-0014, config reload):
+What happens (ADR-0014):
 
 - **Validation first.** The reload re-runs every startup check against the
   new file (parse, GitHub client construction per pool, the full doctor

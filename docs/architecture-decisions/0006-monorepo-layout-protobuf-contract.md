@@ -1,49 +1,23 @@
-# ADR-0006: Monorepo layout and the in-graph protobuf contract
+# ADR-0006: One protobuf API for the CLI and the app
 
 **Status:** Accepted (2026-06-09)
 
 ## Context
 
-Three artifacts (Go daemon, Go CLI, Swift app) share exactly one thing: the
-control protocol over the daemon's unix socket. The repo layout should make
-language toolchains own their subtrees natively, with one deliberate shared
-surface.
+The daemon, the CLI, and the app share one thing: the API on the daemon's local socket.
 
 ## Decision
 
-```mermaid
-flowchart LR
-    subgraph host["macOS host"]
-        runnyd["runnyd (Go)<br/>state machines + vz"]
-        sock[("unix socket<br/>~/.runny/runnyd.sock")]
-        vm1["macOS guest slot 1"]
-        vm2["macOS guest slot 2"]
-        runnyd -- "Virtualization.framework (in-process)" --> vm1
-        runnyd --> vm2
-        runnyd --- sock
-    end
-    ctl["runnyctl (Go CLI)"] -- "protobuf (runny.v1)" --> sock
-    bar["RunnyBar (SwiftUI)"] -- "protobuf (runny.v1)" --> sock
-    runnyd --> gh["GitHub API"]
-    runnyd --> ghcr["ghcr.io images"]
-```
+`proto/runny/v1` defines the API. Bazel generates the Go and Swift code from it during the build, and we don't commit the generated code.
 
-- `cmd/runnyd`, `cmd/runnyctl` — Go binaries (gazelle-managed).
-- `internal/` — daemon libraries; one package per concern (the root `CLAUDE.md`
-  index carries the current inventory).
-- `proto/runny/v1/` — the contract: `proto_library` → `go_proto_library` +
-  `swift_proto_library`, generated **in-graph**. No committed generated code.
-- `apps/RunnyBar/` — SwiftUI app (ADR-0007).
-- `docs/` — architecture, this ADR series, doc-system governance.
-
-**`runnyctl` and RunnyBar are deliberately symmetric**: sibling clients of the
-same `runny.v1` contract, no privileged path for either. Anything the CLI can
-do, the app can do, by construction.
+`runnyctl` and the app reach the daemon only through this API, so a feature added for one is available to the other.
 
 ## Rejected alternatives
 
-- **Shared Go model package imported by the CLI, ad-hoc JSON for the app**: a
-  privileged client and a hand-maintained second serialization that drifts.
-- **Committed buf-generated code**: works without Bazel, but requires a
-  byte-equality gate to keep honest; in-graph generation makes drift
-  structurally impossible.
+- **A shared Go package for the CLI, and a separate JSON format for the app.** New features would reach the CLI first, and we'd have to update the JSON format by hand to match.
+- **Committed generated code.** It works without Bazel, but needs a check that it matches the `.proto` files.
+
+## Consequences
+
+- The app and daemon can be different versions, so changes to the API must work with older clients and daemons.
+- Tools that only understand `go build` can't build packages that import the generated code.

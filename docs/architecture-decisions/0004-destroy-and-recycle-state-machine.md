@@ -1,82 +1,29 @@
-# ADR-0004: Destroy-and-recycle state machine with per-state deadlines
+# ADR-0004: Destroy a broken guest and start another
 
-**Status:** Accepted (2026-06-07; states finalized 2026-06-09)
-
-**Amended:** 2026-06-24 — the *definition* of what this FSM guarantees graduated
-into a standalone principle,
-[What happens on failure](../architecture/runnyd.md#what-happens-on-failure).
-This ADR owns the FSM decision and its alternatives; that doc owns the
-guarantee — the property (no silent failure), its destroy-and-recycle mechanism,
-and what it explicitly is *not* (notably, distinct from the hermeticity boundary and
-from the no-unbounded-operations invariant) — and is what other docs link to
-instead of restating.
+**Status:** Accepted (2026-06-07)
 
 ## Context
 
-sand's architecture allowed a single hung operation to freeze the daemon
-forever, and its health check measured "process exists" rather than
-"registered with GitHub". The replacement must guarantee that **no operation is
-ever unbounded** and that every failure converges to a clean retry.
+In the daemon that runny replaced, one stuck operation could freeze everything. Its health check looked for a running process, so it stayed green while GitHub had no runner.
 
 ## Decision
 
-One goroutine per runner slot drives the FSM. Every state is entered
-with a `context.WithDeadline`; deadline expiry is just another event. The only
-response to any failure is destroy-and-recycle (TEARDOWN → BACKOFF), with
-capped exponential backoff (5 s base, ×2, cap 300 s; reset on job completion or
-LISTENING held ≥ 10 min).
+**Each slot runs its own state machine in one goroutine.** A slot runs one guest at a time, and the config sets the number of slots. [How runnyd works](../architecture/runnyd.md#the-cycle) shows the states. A state that waits on a guest or the network has a time limit, and reaching the limit is a failure like any other. The idle limit is different: it replaces a guest that has waited too long for a job, and it doesn't count as a failure.
 
-```mermaid
-stateDiagram-v2
-    [*] --> BACKOFF: startup sweep done
-    BACKOFF --> ENSURE_IMAGE: backoff elapsed
-    ENSURE_IMAGE --> CLONE: image cached (digest)
-    CLONE --> BOOT: clonefile × 3
-    BOOT --> AWAIT_IP: vz state Running
-    AWAIT_IP --> AWAIT_SSH: dhcpd lease for our MAC
-    AWAIT_SSH --> MINT_JIT: authed session
-    MINT_JIT --> PROVISION: encoded_jit_config
-    PROVISION --> LISTENING: "Listening for Jobs"
-    LISTENING --> JOB: "Running job:"
-    LISTENING --> TEARDOWN: zombie / liveness lost / max-idle / recycle
-    JOB --> TEARDOWN: job completed (success path)
-    TEARDOWN --> BACKOFF: cycle.json written
+**Every failure has the same response.** The slot destroys the guest, waits, and starts another. The wait doubles after each failure, up to a cap. It returns to its shortest value once a runner connects to GitHub. There's no wait after a runner finishes a job, even a failed one, or waits at least 10 minutes for one.
 
-    note right of TEARDOWN
-        Universal sink: every state 1-9 transitions
-        here on ANY error or deadline expiry.
-        Post-mortem first (failure cycles), then
-        stop -> force-stop -> delete -> dereg.
-        Cannot fail; escalating force is the floor.
-    end note
-```
+**A successful job ends in the same way.** A runner exits after one job, so the slot destroys the guest and starts another. One pass through the states is a cycle, and the state that destroys the guest is teardown.
 
-Key properties:
+**A runner is healthy only if it's registered with GitHub.** While a runner waits for a job, runnyd checks its registration. If the registration is gone, runnyd replaces the guest. If GitHub is unreachable, runnyd logs it and keeps the guest.
 
-- **TEARDOWN is the success path too** — ephemeral runners exit after one job,
-  so destroy-and-recycle is the normal loop, not error handling. Post-mortem
-  collection (guest `_diag` tail) happens *before* destruction on failures,
-  with its own 15 s best-effort budget. Teardown cannot fail; escalating force
-  (`RequestStop` 10 s grace → `Stop()` → delete) is the floor.
-- **Registration-aware health**: LISTENING reconciles against GitHub's runner
-  list every 60 s. "Registration vanished" (zombie → recycle) is distinguished
-  from "GitHub unreachable" (transient → hold and log) — sand conflated these.
-- **Restart = cold start**: in-process VMs (ADR-0008) die with the
-  daemon. Startup = validate → sweep (`vms/*`, offline GitHub registrations by
-  instance prefix) → fresh cycles. Disk holds artifacts, never authoritative
-  state.
-- Every teardown writes `cycle.json` — the machine-readable timeline that
-  `runnyctl why` renders.
-
-Per-state deadline defaults are calibrated from the 2026-06-09 spike (boot
-266 ms → 30 s budget; IP 8.3 s → 60 s; SSH 11.2 s → 90 s) and live in config,
-not code. The normative state inventory is the code (`internal/statemachine`).
+**After a restart, every slot starts with a new guest.** The files on disk are only cached downloads and records of past cycles. At startup, runnyd deletes leftover guests and registrations instead of trying to resume them.
 
 ## Rejected alternatives
 
-- **Supervisor + retry wrappers around imperative flow** (sand's shape):
-  recovery depends on every call site remembering its timeout; one miss hangs
-  the daemon.
-- **Persisted FSM state with resume-after-restart**: in-process VMs can't
-  survive the daemon anyway; resuming half-built state machines adds modes
-  without adding value. Cold start is simpler and always correct.
+- **Retries around each operation.** Every caller would have to remember its time limit, and one mistake would hang the daemon.
+- **Saving the state and resuming after a restart.** On macOS, guests stop when the daemon exits, so there's nothing to resume. Resuming would also add states that need testing.
+
+## Consequences
+
+- Downloading an image has no limit on its total time, because nobody can predict how long it takes. runnyd limits the time without progress instead ([ADR-0011](0011-bounded-contexts.md)).
+- Destroying a guest also destroys the evidence, so after a failure, teardown copies the runner's logs out first.

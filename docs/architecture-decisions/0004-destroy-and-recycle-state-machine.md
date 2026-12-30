@@ -4,7 +4,7 @@
 
 **Amended:** 2026-06-24 — the *definition* of what this FSM guarantees graduated
 into a standalone principle,
-[`architecture/no-silent-failure.md`](../architecture/no-silent-failure.md).
+[What happens on failure](../architecture/runnyd.md#what-happens-on-failure).
 This ADR owns the FSM decision and its alternatives; that doc owns the
 guarantee — the property (no silent failure), its destroy-and-recycle mechanism,
 and what it explicitly is *not* (notably, distinct from the hermeticity boundary and

@@ -46,10 +46,10 @@ pull) or while the exit gate is held.
 magnitude-matched clocks, never summed and at most one armed at a time — an
 establish backstop, a reload-preflight backstop, and a respawn cap armed only
 once the daemon is confirmed gone. The sizing follows the
-[bounds principle](../architecture/bounds.md).
+[time limit rules](../architecture/runnyd.md#time-limits).
 
 The living shape — the fingerprint, the two-phase bounding, the verdict — is
-[reload-convergence.md](../architecture/reload-convergence.md).
+[Confirming a reload](../architecture/runnyd.md#confirming-a-reload).
 
 ## Rejected alternatives
 

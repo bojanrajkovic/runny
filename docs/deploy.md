@@ -42,6 +42,9 @@ unreachable, see "Troubleshooting: Local Network permission".
 - `~/.runny/config.yaml` with at least one pool, valid GitHub App credentials,
   and the runner-administration permission (`runnyd -doctor` asserts it).
 
+On macOS, keep the whole runny home on one APFS volume. runnyd clones disks
+between its folders, and macOS can't clone across volumes.
+
 The runny home is **deployment-resolved, not configurable**: a non-root system
 daemon uses `/Library/Application Support/runny` (see "Headless system daemon"),
 and a per-user agent uses `~/.runny` derived from the run-user's `$HOME`. There
@@ -210,6 +213,33 @@ rather than a static entry. Each falls back to an anonymous pull, so check the
 daemon log when a private pull 401s unexpectedly. A genuinely absent config or
 an unmatched host stays quiet — those are the normal public-image cases.
 
+### Copying images from another Mac or from tart
+
+An image can be larger than 80 GB. If the registry is slow, or if tart already
+downloaded the image, you can copy it into runny's cache instead.
+
+runny stores each image in `<home>/images/<image>/<digest>/`. `<image>` is the
+image name without its tag, with every `/` changed to `_`. `<digest>` looks like
+`sha256-4f5a…`. For example, `ghcr.io/cirruslabs/macos-sequoia-xcode:latest` is in
+`ghcr.io_cirruslabs_macos-sequoia-xcode`.
+
+- **From tart on the same Mac:** find the image in tart's cache, under
+  `~/.tart/cache/OCIs/`. Use `cp -c` to clone its `config.json`, `disk.img`, and
+  `nvram.bin` into the `<digest>` folder. The clone shares disk space with the
+  original.
+- **From another computer:** run `go run ./tools/seedpull <image> <folder>` in a
+  checkout of this repository on a computer with a fast connection. Linux works
+  too. Then use `rsync` to copy the contents of `<folder>/images/` into
+  `<home>/images/`.
+
+Pause the slots that use the image while you copy, so that runnyd doesn't
+download it at the same time. For a system daemon, copy the files with `sudo`,
+then change their owner:
+
+```sh
+sudo chown -R _runny "/Library/Application Support/runny/images"
+```
+
 ### Enabling OTLP telemetry
 
 `observability` is opt-in and absent by default: with no block, runnyd emits
@@ -248,10 +278,8 @@ design this enables.
 Traces arrive as one span tree per runner cycle (root `runny.cycle`, a child
 per FSM step, a grandchild per sub-step action); metrics as `runny.*`
 instruments — cycle/job counters, duration histograms, and per-slot state
-gauges. The architecture is described in
-[docs/architecture/observability.md](architecture/observability.md); the
-instruments themselves are documented where they're created, in
-`internal/telemetry/metrics.go`.
+gauges. [How runnyd works](architecture/runnyd.md#telemetry) explains how to read
+the traces, and comments in `internal/telemetry/metrics.go` describe each metric.
 
 **Series identity is resource + labels.** Metric labels carry only the pool,
 the slot, and closed vocabularies; *which daemon* emitted a series rides the
@@ -845,6 +873,9 @@ The hold is the time that runnyd keeps the guest running for you. Set it with
 `--hold`, such as `--hold 30m`. The default is `limits.max_debug_hold`. When the
 hold ends, runnyd destroys the guest. To end it sooner, run `runnyctl recycle
 <slot> --force`.
+
+macOS runs at most two macOS guests at a time, and a held guest counts as one.
+Its slot can't take jobs until the hold ends.
 
 Password SSH fails with `Permission denied` by default, because runnyd turns off
 password login in each guest. See [security.md](security.md) "Guest access".

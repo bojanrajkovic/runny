@@ -64,9 +64,10 @@ func (c *ctl) configBytes(ctx context.Context, path string) ([]byte, error) {
 // home's config.yaml: edit a temp copy, validate it with `runnyd -test-config`
 // (reopening the editor on the operator's edits on failure, never discarding
 // them), swap it in only once it validates, then reload the running daemon (or
-// report it applies on next start). Works for both the per-user and system
-// home, with no sudo either way: on a system home the daemon reads and writes
-// the file on the operator's behalf, so the operator needs no access to it.
+// report it applies on next start). It works on both the per-user and system
+// homes. On a system home, the daemon reads and writes the file for the operator.
+// `runnyd -test-config` runs as the caller and reads the App key, so on darwin an
+// operator who didn't install the key needs sudo.
 func (c *ctl) editConfig(ctx context.Context) error {
 	dir, err := home.ResolveClient()
 	if err != nil {

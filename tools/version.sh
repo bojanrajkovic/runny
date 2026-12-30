@@ -5,8 +5,9 @@
 # latest tag of any kind, so it drifts once a manual beta tag exists between
 # stable releases. Pinning svu's --tag.pattern to that one literal stable tag
 # keeps its bump computation in sync with release-please's manifest-anchored
-# view. This wrapper then only decides clean release (exactly on the tag) vs
-# -beta.<shortsha> pre-release.
+# view. This wrapper then prints a clean release version if HEAD is exactly on the
+# tag, or a -beta.<count>.<shortsha> pre-release version if it isn't. The count is
+# the number of commits since the last stable tag.
 set -euo pipefail
 
 stable=$(git describe --tags --exclude='*-beta*' --abbrev=0 2>/dev/null || echo v0.0.0)
@@ -20,7 +21,7 @@ if [ "$next" = "$current" ] &&
 fi
 
 # Past the tag with no implied bump (only chore:/docs:/ci: commits): svu
-# returns the released version, and <released>-beta.<sha> would semver-sort
+# returns the released version, and semver sorts <released>-beta.<count>.<shortsha>
 # BELOW the release it follows. Bump patch so the beta line sorts between
 # this release and the next.
 if [ "$next" = "$current" ]; then

@@ -627,6 +627,6 @@ func (c *ctl) renderFollow(resp *runnyv1.GetStatusResponse, start time.Time) {
 		durString(time.Since(start)))
 	c.renderStatus(resp)
 	if resp.GetExitHeld() {
-		fmt.Fprintln(c.out, "\nthe respawn is HELD: the on-disk config no longer validates — fix ~/.runny/config.yaml and the daemon will exit and respawn")
+		fmt.Fprintln(c.out, "\nthe respawn is HELD because the on-disk config is no longer valid. Fix it with `runnyctl edit-config`, and the daemon will exit and respawn.")
 	}
 }

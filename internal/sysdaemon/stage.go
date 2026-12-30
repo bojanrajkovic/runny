@@ -197,8 +197,7 @@ func (s *stager) stage(ctx context.Context, plan StagePlan) error {
 		return err
 	}
 	fail := func(err error) error {
-		return fmt.Errorf("staged config failed validation (home left in place; fix %s and rerun install-daemon): %w",
-			configPath, err)
+		return fmt.Errorf("staged config failed validation (the installed files are still in place; fix the file you passed to --config and rerun install-daemon): %w", err)
 	}
 	cctx, cancel := context.WithTimeout(ctx, stageTestConfigTimeout)
 	defer cancel()

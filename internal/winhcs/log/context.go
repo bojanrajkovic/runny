@@ -18,7 +18,7 @@ type Fields = map[string]any
 // caller left once internal/oc/exporter.go (the logrus span exporter) is
 // dropped, so both were cut rather than ported.
 type Entry struct {
-	logger *slog.Logger
+	logger *slog.Logger // If nil, each log call uses slog.Default().
 	Data   Fields
 }
 
@@ -27,8 +27,9 @@ func newEntry(logger *slog.Logger) *Entry {
 }
 
 // L is the default, blank logging entry. WithField and co. all return a copy
-// of the original entry, so this will not leak fields between calls.
-var L = newEntry(slog.Default())
+// of the original entry, so this will not leak fields between calls. L's logger
+// is nil because package init runs before runnyd calls slog.SetDefault.
+var L = newEntry(nil)
 
 type entryContextKeyType struct{}
 
@@ -88,18 +89,25 @@ func (e *Entry) args() []any {
 // turn on Trace, and vice versa.
 const levelTrace = slog.LevelDebug - 4
 
+func (e *Entry) target() *slog.Logger {
+	if e.logger == nil {
+		return slog.Default()
+	}
+	return e.logger
+}
+
 // enabled reports whether level would actually be emitted. Every level
 // method below checks this BEFORE building its message/fields, so a
 // disabled level pays none of that cost -- matching logrus's
 // IsLevelEnabled short-circuit, which this shim otherwise lacked.
 func (e *Entry) enabled(level slog.Level) bool {
-	return e.logger.Enabled(context.Background(), level)
+	return e.target().Enabled(context.Background(), level)
 }
 
 // log emits msg at level with the entry's accumulated fields. Callers must
 // have already checked enabled(level).
 func (e *Entry) log(level slog.Level, msg string) {
-	e.logger.Log(context.Background(), level, msg, e.args()...)
+	e.target().Log(context.Background(), level, msg, e.args()...)
 }
 
 func (e *Entry) Trace(args ...any) {

@@ -59,16 +59,3 @@ what keeps that list short enough to be true.
   (`security/grantvmgroupaccess.go`, two pre-existing upstream findings), in
   `tools/lint/nogo_config.json`. Don't widen it to cover a new hand-authored
   file — fix the finding.
-- **`log.L` binds `slog.Default()` at package init, which flattens every
-  vendored log line to INFO and drops Debug and Trace entirely.** Two review
-  passes have read this as "winhcs logs never reach the pipeline", and that is
-  wrong — the init-time default handler writes through the stdlib `log`
-  package, which a later `slog.SetDefault` redirects, so the *messages* do
-  arrive. What does not survive is the level: `Entry.enabled` is evaluated
-  against the init-time handler, whose level is Info, so `Debug`/`Debugf` and
-  `Trace` short-circuit to false before emitting, and everything that does
-  emit lands as an INFO record. `vmcompute`'s stuck-syscall warning — the one
-  line here worth waking up for — arrives looking routine. Resolving
-  `slog.Default()` per call instead of once at init fixes the class; this is
-  the shim's own code (a listed local modification), so it is the one place
-  here a fix belongs rather than a re-vendor.

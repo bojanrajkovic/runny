@@ -278,7 +278,7 @@ that can hold a guest services it (ADR-0015):
   `debug` is rejected (no usable guest yet).
 - **LISTENING** — `recycle` ends the cycle; `debug` runs the freeze into DEBUG.
 - **JOB** — `recycle` (plain) disarms any debug hold and lets the job finish;
-  `recycle -force` (`cancel_running_job`) cancels the job into teardown;
+  `recycle --force` (`cancel_running_job`) cancels the job into teardown;
   `pause`/`resume` take effect immediately; `debug` installs the key into the
   running job without touching it and arms a post-job hold.
 - **DEBUG** — `recycle` releases (always destructive); `debug` extends the hold

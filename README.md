@@ -40,13 +40,13 @@ the first time a guest boots.
 
 **Headless — non-root system LaunchDaemon:**
 
+Write a `config.yaml` first; [docs/onboarding.md](docs/onboarding.md#3-write-the-config)
+explains how. Then install the daemon:
+
 ```sh
 brew install bojanrajkovic/tap/runny
-sudo runnyctl install-daemon
+sudo runnyctl install-daemon --config ./config.yaml
 ```
-
-Place your config at `/Library/Application Support/runny/config.yaml` before
-running `install-daemon`. See [docs/deploy.md](docs/deploy.md).
 
 ## What's in the box
 
@@ -62,8 +62,8 @@ logs, recycle/pause slots, per-cycle post-mortems (`why`), environment checks
 (`doctor`), version-gated daemon upgrades (`upgrade-daemon`).
 
 **`Runny`** — a SwiftUI menu-bar app (macOS only): slot health at a glance, live runner logs,
-daemon lifecycle management, and in-app update notifications when a new release
-lands in the Homebrew tap.
+daemon lifecycle management, and in-app notifications when a new version of
+runny is released.
 
 ## Building from source
 
@@ -84,7 +84,7 @@ loop, codesigning tiers, and the CI setup.
 |---|---|
 | Getting started, macOS host (zero to first job) | [docs/onboarding.md](docs/onboarding.md) |
 | Getting started, Windows host | [docs/onboarding-windows.md](docs/onboarding-windows.md) |
-| Install, config, GitHub App setup, migration | [docs/deploy.md](docs/deploy.md) |
+| Install, config, upgrades, troubleshooting, migration | [docs/deploy.md](docs/deploy.md) |
 | How it works | [docs/architecture/](docs/architecture/) |
 | Why it works that way | [docs/architecture-decisions/](docs/architecture-decisions/) |
 | Security posture | [docs/security.md](docs/security.md) |

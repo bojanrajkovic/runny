@@ -17,7 +17,7 @@
   Chocolatey 2.4.1+ is required for the feed: before that fix (choco#3396),
   v3-only feeds could not resolve an explicitly pinned version.
 
-  Upgrades are graceful: chocolateyBeforeModify.ps1 drains and stops the runnyd
+  An upgrade ends any running job. chocolateyBeforeModify.ps1 stops the runnyd
   service before Chocolatey swaps this package's files (the service is
   registered against lib\runny\tools\runnyd.exe, and Windows locks a running
   image), and chocolateyInstall.ps1 starts it again if it was running. The hook

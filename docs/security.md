@@ -144,7 +144,7 @@ has to be a deliberate choice, not the default.
 
 `runnyctl debug` injects an operator's SSH public key into a live guest's
 `authorized_keys` for incident response
-([ADR-0014](architecture-decisions/0014-debug-key-injection.md)). The
+([ADR-0028](architecture-decisions/0028-debug-key-injection.md)). The
 credential is **per-guest, per-cycle**: it is appended alongside the cycle key
 (no sshd config change, works under `ssh_hardening: off`) and dies with the
 clone at teardown — there is nothing to revoke. On the idle path the runner is
@@ -207,7 +207,7 @@ with no peer read, or a read failure) is recorded as unknown rather than
 failing the request —
 an audit enhancement, never a second gate. This closes the "an operator did
 X" → "operator A did X" gap once more than one operator identity can exist;
-see [ADR-0014](architecture-decisions/0014-debug-key-injection.md) for the
+see [ADR-0028](architecture-decisions/0028-debug-key-injection.md) for the
 authorization model this extends. The routine lifecycle commands — slot and
 fleet mutations that grant no credential — log the same kernel-authenticated
 uid and best-effort username to the daemon log (`runnyctl logs --daemon`):
@@ -221,7 +221,7 @@ darwin also to the live socket (no restart; the Windows control channel is a
 pipe with no file to stamp, so the home-dir ACE — which the gate reads — is the
 whole grant) — reaching the `GrantOperator`/`RevokeOperator` RPCs at all
 already means the caller is an operator, so granting another is transitive
-trust, not a new gate, the same posture ADR-0014 (debug-key injection) already established for
+trust, not a new gate, the same posture ADR-0028 already established for
 debug-key injection. Grants are attributed in an `operator-grants.jsonl`
 audit trail under the operator-writable home — a good-faith reconstruction
 aid, not a tamper-proof control, exactly like the `injected_keys` trail and

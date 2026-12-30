@@ -1,73 +1,23 @@
-# ADR-0009: Pools — mixed-OS guests against mixed org/repo targets
+# ADR-0009: Pools of guests, each with its own OS and GitHub target
 
 **Status:** Accepted (2026-06-09)
 
-**Amended:** 2026-06-10 — App credentials became per-pool and required (the
-original fleet-shared assumption broke the first real mixed fleet: a
-personal-repo pool and an org pool are different App installations).
-2026-06-10 — the runner-name prefix became derived and persisted, replacing
-the configurable `name_prefix`, which put a sweep-critical identifier in
-fragile operator hands.
-
 ## Context
 
-The first working configuration was one image, one repo-scoped registration
-target, N identical macOS slots. Two needs broke that shape at once:
-
-1. **Linux guests.** Linux runners are cheap to host next to the macOS fleet
-   (tart-format ubuntu images exist, and Virtualization.framework's
-   2-concurrent-guest cap applies to *macOS* guests only), and the homelab
-   has Linux CI demand.
-2. **Org-level registration.** The production fleet (sand) serves an
-   *organization*, while ad-hoc projects want repo-scoped runners.
-   A daemon that can't mix both can't replace sand.
+One host should be able to run guests with different operating systems, and serve both an organization and individual repositories. macOS allows at most two macOS guests at a time on a host, however many organizations or repositories they serve.
 
 ## Decision
 
-The fleet is a list of **pools**. Each pool declares its guest `os`
-(darwin | linux), `image`, `count`, registration `target` (an org, or an
-owner/repo pair), `labels`, and optional overrides. Slots are named
-`<pool>-<n>`; runner names are `<instance-prefix>-<slot>-<cycle8>`.
+The config is a list of pools. Each pool sets its guest `os`, image, number of slots, target (an organization or a repository), and labels.
 
-The instance prefix is **derived, not configured**: `<slug(hostname)>-<rand8>`,
-generated once and persisted in `~/.runny/instance-id`. It is the daemon's
-ownership namespace — the startup sweep deletes offline registrations by
-matching it — so it is deliberately not a config knob: a mistyped prefix would
-orphan runners beyond the sweep's reach or collide with another host's, and it
-is persisted (not regenerated per process) so a crash-restart keeps the same
-namespace. The host slug makes runners human-identifiable; `rand8` disambiguates
-same-hostname hosts and anchors stability if the hostname later changes.
+**Each pool has its own GitHub App credentials.** An organization and a personal repository have separate App installations, and often separate Apps. Their Apps also need different permissions: "Self-hosted runners" for an organization, and "Administration" for a repository.
 
-Consequences through the stack:
+**runnyd creates a prefix for its runners' names and saves it in a file named `instance-id`.** The prefix is the host's name plus a random part. At startup, runnyd deletes offline runners that have its prefix. If people could configure the prefix, a typing mistake could leave old runners behind or delete another host's runners.
 
-- **github**: a `Target` (org xor owner/repo) selects the endpoint family
-  (`/orgs/{org}/...` vs `/repos/{o}/{r}/...`) and the permission the doctor
-  asserts on a minted token: `administration: write` for repos,
-  `organization_self_hosted_runners: write` for orgs. App credentials are
-  **per-pool**, not shared: different targets are different App installations
-  with different keys (a personal repo and an org are not the same App), so
-  each pool carries its own `github` block. One client per distinct
-  (App, target).
-- **vm**: `Boot` dispatches on the bundle's `os` — the existing
-  Mac platform path for darwin, an EFI path (`VZEFIBootLoader` + EFI
-  variable store from `nvram.bin`, generic platform) for linux. Linux
-  bundles carry no hardwareModel/ecid; validation is per-OS. Guest CPU/RAM
-  default to the image's baked `config.json` values; a pool may override
-  them (`cpu_cores`, `ram_gb`) — a request below the bundle's recorded
-  minimum is rejected, not clamped.
-- **guest**: the provision script is per-OS (mount semantics, runner
-  tarball flavor, `installdependencies.sh` on linux).
-- **images**: the runner-tarball cache holds one tarball per guest OS,
-  each resolved from the target's `/actions/runners/downloads`.
-- **doctor**: the 2-guest cap check sums *darwin* pool counts only.
+**A pool can override the image's CPU and memory settings.** runny rejects a value below the image's minimum instead of adjusting it.
 
 ## Rejected alternatives
 
-- **Separate daemons per target/OS**: N daemons fighting over the macOS
-  guest cap with no global view — the cap is host-wide, so its enforcement
-  must be too.
-- **Org-only (sand's effective shape)**: cannot serve repo-scoped projects
-  without granting the App org-wide runner rights everywhere.
-- **OS inferred from the image at pull time**: the cap check and tarball
-  priming need the OS *before* anything is pulled; an explicit `os` field
-  costs one line and validates against the bundle at boot.
+- **One daemon per target or OS.** No daemon could enforce the limit on macOS guests, because each would see only its own.
+- **Organizations only.** A single repository's runners would need permission for the whole organization.
+- **Reading the OS from the image.** runnyd needs the OS before it downloads the image, to check the macOS limit and choose a runner package.

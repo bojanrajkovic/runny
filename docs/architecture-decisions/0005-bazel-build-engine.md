@@ -1,45 +1,21 @@
-# ADR-0005: Bazel as the unified build engine
+# ADR-0005: Bazel builds everything
 
 **Status:** Accepted (2026-06-09)
 
 ## Context
 
-The monorepo spans Go (daemon + CLI), Swift (menu-bar app), and a protobuf
-contract consumed by both. Two orchestration shapes were evaluated:
-
-1. **Task-runner orchestration**: `just` recipes calling `go build`,
-   `xcodebuild` (via Tuist for declarative project generation), and `buf
-   generate` for committed cross-language protocol types.
-2. **Unified build graph**: Bazel 9 (bzlmod) with rules_go + rules_swift +
-   rules_apple, protocol types generated in-graph.
+The repository contains Go, Swift, and a protobuf API that both languages use.
 
 ## Decision
 
-Bazel 9, bootstrapped from the
-[bazel-starters/go](https://github.com/bazel-starters/go) template: one
-hermetic graph, one entry point (`bazel build //...` / `bazel test //...`),
-in-graph proto generation (no committed generated code — nothing to drift),
-and rule-managed codesigning/entitlements for the macOS targets. The
-rules-maintenance tax (version churn across rules_go/rules_swift/rules_apple)
-is accepted.
-
-Template adoption is selective: bzlmod layout, gazelle, nogo, the
-`format_multirun` formatter, and `tools/platforms` are kept; the
-Aspect-CLI-coupled machinery (multitool, bazel_env, orion gazelle extension,
-devcontainer, OCI/distroless image rules) is dropped — runny ships binaries
-and an .app, not containers, and the extra indirection wasn't carrying weight
-for a solo repo.
+Bazel builds and tests all of it, with `bazel build //...` and `bazel test //...`. Bazel generates the protobuf code during the build, so generated code can't get out of date in the repository. It also signs the macOS binaries and packages the app.
 
 ## Rejected alternatives
 
-- **just + buf + Tuist**: simpler day-1 setup and better Swift IDE defaults,
-  but two uncoordinated build worlds, committed generated code requiring an
-  equality gate, and a third tool (Tuist) solely to avoid hand-maintaining an
-  Xcode project that ADR-0007 eliminates anyway.
+- **`just` (a command runner), `buf` (a protobuf tool), and Tuist (an Xcode project generator).** They're easier to set up, and editors support Swift better with them. But the Go and Swift builds would be separate, and we'd have to commit generated code and check that it's current. We'd need Tuist only to create an Xcode project that we don't want ([ADR-0007](0007-no-xcodeproj.md)).
 
 ## Consequences
 
-- Dependencies are managed through the graph; the exact workflow (with a
-  load-bearing flag and step order) lives in CONTRIBUTING.md.
-- Swift/Apple targets build only on macOS hosts; the build graph must keep
-  pure-Go packages testable on Linux (dev box) via build constraints.
+- We have to keep up with new versions of the Go, Swift, and Apple build rules.
+- Swift targets build only on macOS. If a Go package doesn't need macOS, make sure that it also builds on Linux and Windows, so CI can test it there.
+- Changing a dependency takes several steps in a fixed order. `CONTRIBUTING.md` § "Dependency workflow" lists them.

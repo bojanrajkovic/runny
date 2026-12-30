@@ -1,46 +1,32 @@
-# ADR-0002: x/crypto/ssh with explicit socket deadlines, never sshpass
+# ADR-0002: SSH through `x/crypto/ssh`, with a deadline on the socket
 
 **Status:** Accepted (2026-06-07)
 
 ## Context
 
-sand shelled out to `sshpass`/`ssh(1)` with no ConnectTimeout and a bare await:
-one black-holed probe (stale DHCP lease, mid-boot banner hang) froze the entire
-daemon. ssh(1) has **no client option** that bounds a server that accepts TCP
-but never sends its banner.
+A guest that's still booting can accept a TCP connection and never send its SSH banner, the first line that a server sends. The daemon that runny replaced ran `ssh` through `sshpass` without a timeout, so one stuck connection froze the whole daemon.
 
 ## Decision
 
-All guest SSH goes through `golang.org/x/crypto/ssh` in-process, using this
-recipe (spike-proven 2026-06-07 against live guests and synthetic failure
-stand-ins):
+runnyd connects with `golang.org/x/crypto/ssh` in its own process. It sets a deadline on the socket before the SSH handshake:
 
 ```go
-conn, err := net.DialTimeout("tcp", addr, timeout) // bounds TCP connect
-_ = conn.SetDeadline(time.Now().Add(timeout))      // bounds banner + handshake + auth
-sc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-_ = conn.SetDeadline(time.Time{})                  // clear for session use
-client := ssh.NewClient(sc, chans, reqs)
+conn, err := net.DialTimeout("tcp", addr, timeout) // limits the TCP connection
+if err != nil {
+	return nil, err
+}
+// Limits the banner, handshake, and authentication.
+if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+	conn.Close()
+	return nil, err
+}
 ```
 
-**Sharp edge this guards:** `ssh.ClientConfig.Timeout` covers TCP dial only —
-the same blind spot as ssh(1)'s ConnectTimeout. Plain `ssh.Dial` silently
-reintroduces sand's fatal flaw. The explicit socket deadline is the load-bearing
-line; `internal/sshx` is the only place allowed to construct SSH clients.
+runnyd clears the deadline after the handshake.
 
-Streaming exec uses `session.StdoutPipe()` + a reader goroutine, eliminating
-the 64 KB pipe-buffer deadlock class.
-
-## Spike evidence (2026-06-07)
-
-| Scenario | sshpass/ssh(1) | x/crypto/ssh recipe |
-|----------|----------------|---------------------|
-| Healthy macOS guest | works | 296 ms to authed session, streaming output |
-| Black-hole IP | hangs forever | fails at 3.002 s (3 s budget) |
-| TCP accepted, banner never sent | hangs forever | fails at 3.003 s via socket deadline |
+`ssh.ClientConfig.Timeout` covers only the TCP connection, so plain `ssh.Dial` can still hang forever. Create SSH clients only through `internal/sshx`, which sets the deadline.
 
 ## Rejected alternatives
 
-- **sshpass/ssh(1) subprocesses**: the incumbent; unboundable banner hang,
-  process leaks, output parsing.
-- **swift-nio-ssh**: see ADR-0001.
+- **Running `ssh` or `sshpass`.** `ConnectTimeout` covers the TCP connection, the banner, and the key exchange, but not authentication. Child processes can also leak, and runnyd would have to parse their output.
+- **`swift-nio-ssh`.** See [ADR-0001](0001-go-daemon-swift-app-only.md).

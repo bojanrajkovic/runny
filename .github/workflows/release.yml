@@ -178,10 +178,8 @@ jobs:
             shasum -a 256 "runny_${VERSION}_windows_${arch}.zip" > "runny_${VERSION}_windows_${arch}.zip.sha256"
           done
 
-      # Chocolatey, release-asset-only for now (ADR-0010 amendment): no
-      # self-hosted feed yet, so there's no `choco source add` — users
-      # `choco install <downloaded-path>`. Built from the windows/amd64 exes
-      # staged above; Chocolatey has no meaningful arm64 story to target yet.
+      # Uses only the windows/amd64 exes staged above, because Chocolatey's
+      # arm64 support is too limited. The chocolatey-feed job publishes the package.
       - name: package (chocolatey)
         env:
           VERSION: ${{ steps.package.outputs.version }}

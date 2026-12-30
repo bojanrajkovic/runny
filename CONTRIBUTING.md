@@ -105,7 +105,7 @@ codesign -s - --entitlements tools/sign/runnyd.entitlements --force bazel-bin/cm
 
 ### CI security
 
-[`docs/security.md`](docs/security.md) explains the reasons for these rules. Follow them when you change a workflow:
+Follow these rules when you change a workflow:
 
 - Pin each action to a commit SHA, with the version in a comment. Renovate updates both.
 - Don't restore a cache in a job that builds a release binary. A poisoned cache could change what we ship.

@@ -8,13 +8,12 @@ import "net"
 // other unixes runny does not ship a control-plane peer read for) has a
 // kernel-authenticated peer-identity read wired up. darwin reads SO_PEERCRED
 // and windows impersonates the named-pipe client; everything else records the
-// operator identity as unknown. newOperatorGate reads this to keep the
-// operator-revocation gate unarmed here: arming it anyway would deny every RPC
-// unconditionally (readPeer never resolves, and the gate fails closed on an
-// unreadable identity by design — see docs/security.md's revocation section),
-// locking a system daemon out of its own control socket rather than degrading
-// gracefully to the socket-is-the-sole-gate baseline that security.md already
-// documents as the primary tier.
+// operator identity as unknown.
+//
+// newOperatorGate returns nil when this is false. A gate here would reject
+// every RPC to a system daemon, because readPeer can't identify the caller and
+// the gate rejects callers it can't identify (see ADR-0025). Without the gate,
+// the socket's mode still limits who can connect.
 const peerCredSupported = false
 
 // readPeer has no portable peer read here; the peer identity is always

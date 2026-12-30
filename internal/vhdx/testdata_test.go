@@ -52,7 +52,7 @@ func writeFixture(t *testing.T, dir, name string) string {
 // hardware (see internal/vhdx/CLAUDE.md for how to regenerate it), not a
 // synthetic in-code fixture. It's the smallest fixed VHDX the API will
 // produce: MaximumSize below 3 MiB fails with ERROR_INVALID_PARAMETER
-// regardless of block size, an undocumented floor also recorded there.
+// regardless of block size (see minSourceSize in vhdx.go).
 func TestRead_RealFixture(t *testing.T) {
 	const name = "fixed-min.vhdx"
 	r := bytes.NewReader(readFixture(t, name))

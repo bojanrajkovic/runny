@@ -26,8 +26,8 @@ import (
 // doesn't know or care what's inside the bytes it wrote), so this sniffs the
 // content rather than branching on cfg.OS — treating an already-VHDX
 // disk.img as raw would hand vhdx.Convert a source it can't ingest anyway
-// (SourcePath only accepts a physical disk or another virtual disk, per this
-// package's own CLAUDE.md), and skipping the sniff would otherwise silently
+// (SourcePath only accepts a physical disk or another virtual disk; see
+// createFixed in internal/vhdx), and skipping the sniff would otherwise silently
 // wrap a 30-40GB VHDX in a second one on every Windows image pull.
 func prepareBundleDisk(bundle tart.Bundle) error {
 	// ASIF is refused before the disk.vhdx-exists check below, not after:

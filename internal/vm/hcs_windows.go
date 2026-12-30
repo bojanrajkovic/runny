@@ -201,6 +201,13 @@ func (m HCSManager) Boot(ctx bounded.Context, bundle tart.Bundle, opts BootOptio
 	}
 	// Empty for a Windows guest (above), which never dials a console — so no
 	// pipe is created for it at all.
+	//
+	// Don't try to detach the port once the guest is up. HCS rejects every
+	// Modify of ComPorts/0 with "The remote procedure call failed", whether
+	// the request removes the port or sets an empty NamedPipe. The rejected
+	// call also seems to break the guest's networking: when Boot made it, most
+	// guests that needed fixupNetwork timed out in AWAIT_SSH. The pipe's
+	// random name and verifyConsoleOwner protect the console instead.
 	if consolePipe != "" {
 		doc.VirtualMachine.Devices.ComPorts = map[string]hcsschema.ComPort{
 			"0": {NamedPipe: consolePipe},

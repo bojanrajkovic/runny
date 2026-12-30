@@ -1,137 +1,129 @@
 # Contributing to runny
 
-The human-developer workflow. Agent-facing guidance and the project-wide index live in `CLAUDE.md`; the rules that govern the documentation system live in `docs/documentation-system.md`.
-
 ## Setup
 
-- **Toolchain:** `mise install` installs Bazel, Go, lefthook, Node and pnpm. Only commitlint needs Node and pnpm. `.mise.toml` sets every tool version, including Bazel's.
-- Run `pnpm install` once to install the commitlint dev dependency, then `lefthook install` to install the git hooks.
-- **macOS hosts:** Command Line Tools suffice for the daemon (cgo + Virtualization.framework, verified); full Xcode is required to build the Runny app (`apps/Runny`) — rules_apple needs the SDK, though Xcode is never opened (ADR-0007). The pre-push hook excludes the app on every host, so a CLT-only Mac is a fine daemon-development machine; building the app there needs `bazel build -- //... -//apps/... -//proto/runny/v1:runnyv1_swift_proto` to stay out of its way.
-- **Windows hosts:** `mise install` covers the toolchain here too — bazel included, via mise's aqua backend, which supports windows/amd64 for the pinned version. Clone with `git config --global core.autocrlf false` set **first** (see "Cross-host dev loops"). Nothing about the Runny app builds here.
+1. Run `mise install`. It installs every tool at the version in `.mise.toml`.
+2. Run `pnpm install` to install the commit message checker.
+3. Run `lefthook install` to install the git hooks.
+
+On macOS, the Command Line Tools are enough to build the daemon. Building the app requires the full version of Xcode, but you don't need to open Xcode. Without Xcode, exclude the app:
+
+```sh
+bazel build -- //... -//apps/... -//proto/runny/v1:runnyv1_swift_proto
+```
+
+On Windows, run `git config --global core.autocrlf false` before you clone. Otherwise Git changes the line endings in test files, and changing the setting later doesn't repair them.
 
 ## Commands
 
-| Command | Description |
+| Command | Use |
 | --- | --- |
-| `bazel build //...` | Build everything buildable on this host |
-| `bazel test //...` | Run the test suite |
-| `bazel run //tools/format` | Format the tree (gofumpt, buildifier, SwiftFormat — the nicklockwood tool, not apple/swift-format) |
-| `bazel run //:gazelle` | Regenerate BUILD files after import changes |
-| `bazel run //tools/configschema -- -write` | Regenerate `config.schema.json` after changing the `home.Config` struct |
+| `bazel build //...` | Build everything this host can build. |
+| `bazel test //...` | Run the tests. |
+| `bazel run //tools/format` | Format the code. |
+| `bazel run //:gazelle` | Update BUILD files after you change imports. |
+| `bazel run //tools/configschema -- -write` | Update `config.schema.json` after you change the `home.Config` struct. A test fails while the file is out of date. |
 
-**Config schema:** `tools/configschema/config.schema.json` is generated from `home.Config` and committed (editors reference it; see docs/deploy.md). After any change to the config struct, regenerate it with the command above — a golden test (`//tools/configschema:configschema_test`) fails the build until the committed file matches the struct, the same no-silent-drift discipline as the `config-drift` doctor check.
+On Linux and Windows, add `-- //... -//apps/Runny/...` to the build and test commands. The app builds only on macOS.
 
-**Dependency workflow:** `go mod tidy -e` → `bazel mod tidy` → `bazel run //:gazelle` → `bazel mod tidy`. Add Go deps at latest stable; Renovate keeps pins current.
+## Dependency workflow
 
-**Known wrinkle (the `-e` and the ordering are load-bearing):** imports of `proto/runny/v1` resolve only in-graph (ADR-0006), so plain `go mod tidy` *aborts mid-attribution* and leaves every dep marked `// indirect` — which makes `bazel mod tidy` strip them from `use_repo` and breaks the build. `-e` tolerates the unresolvable import and attributes correctly. gazelle must run before the last `bazel mod tidy` so new BUILD references exist when use_repo is recomputed. gopls likewise can't resolve the generated import. The first `bazel mod tidy` exists for major-version bumps. A new major version gets a new repo name (`com_github_code_hex_vz_v3` became `com_github_code_hex_vz_v4`), and every bazel command, gazelle included, fails until `use_repo` lists the new name. On other bumps, the first `bazel mod tidy` is harmless.
+After you add, remove, or update a Go dependency, run these in order:
 
-**Renovate and the bzlmod lockfile:** a `MODULE.bazel` bump, or a bazel version bump in `.mise.toml`, leaves `MODULE.bazel.lock` stale, and CI's `--lockfile_mode=error` refuses a stale lockfile. Renovate runs `scripts/renovate/bazel-lockfile.sh` as a post-upgrade task on those branches, which runs `bazel mod deps --lockfile_mode=update` and commits the new lockfile with the bump. A new bazel version resolves different implicit deps, so bazel version bumps get the same treatment. If a branch still arrives stale, the manual flow works: check out the branch, run `bazel mod deps --lockfile_mode=update`, build and test, commit the lockfile, and merge once CI passes. Go-dep PRs don't need this, because gazelle's `go_deps` extension is reproducible and deliberately left out of the lockfile.
-
-**Renovate and go.sum:** Renovate's gomod artifact step runs `go get -t <goGetDirs>` and then `go mod tidy -e` (`postUpdateOptions: ['gomodTidyE']`). With the default `./...`, `go get` loads every package and fails on the in-graph-only `proto/runny/v1` import above; `go get` has no `-e` flag. `renovate.json5` sets `goGetDirs: ['./proto/...']`, which holds no Go files, so `go get` matches nothing and succeeds, and `go mod tidy -e` then updates `go.sum`. After that, Renovate runs `scripts/renovate/go-sum.sh` as a post-upgrade task: the dependency-workflow commands above, so a bump that adds or drops a package also gets its BUILD files and `use_repo` updated. If a branch still arrives broken, run those commands on it by hand, build and test, commit, and merge once CI passes.
-
-## Cross-host dev loops
-
-runny targets two host platforms, and **neither one can test the other**. Primary development happens on the Linux box, where everything pure-Go builds and tests; both platform-gated halves need a real host of their own.
-
-| Gated on | Targets | Needs |
-| --- | --- | --- |
-| darwin | `internal/vm`'s vz cgo code, `cmd/runnyd`'s final binary, the Runny app | macOS arm64 host |
-| windows | `internal/winhcs`, `internal/vm`'s hcs/neighbortable/netfixup/reap files, `internal/vhdx`, the SCM installer, `cmd/runnyd`'s svc/lock/platform files | Windows amd64 host |
-
-The windows half is pure Go — no cgo — which makes it easy to assume a macOS `bazel test //...` covers it. It does not compile a line of it. Both halves are covered in CI (the `macos-26` and `windows-2022` lanes), so a PR is gated either way; the loops below are for finding out before you push.
-
-**Getting the tree onto the other host is just git.** Push the branch, pull it there, run the commands below — no rsync recipe to keep current, nothing that assumes a particular shell or share, and it works the same for a Mac and a Windows box. Use whatever transfer you prefer instead; nothing here depends on it.
-
-### On a macOS host
-
-```
-bazel test //...
+```sh
+go mod tidy -e
+bazel mod tidy
+bazel run //:gazelle
+bazel mod tidy
 ```
 
-The daemon binary must be codesigned with the `com.apple.security.virtualization` entitlement to boot VMs (ad-hoc signing is fine locally; see ADR-0008):
+### Why the order matters
 
-```
-codesign -s - --entitlements tools/sign/runnyd.entitlements --force bazel-bin/cmd/runnyd/runnyd_/runnyd
-```
+Go can't find `proto/runny/v1`, because only Bazel generates it. The `-e` flag and the order of the steps work around the missing package:
 
-### On a Windows host
+- Without `-e`, `go mod tidy` stops at the missing package and marks every dependency as indirect. `bazel mod tidy` then removes them, and the build breaks.
+- The first `bazel mod tidy` updates `use_repo` for new major versions. A new major version changes the dependency's Bazel name, and other Bazel commands fail until `use_repo` lists it.
+- The last `bazel mod tidy` reads the BUILD files that Gazelle updates, so it runs after Gazelle.
 
-**Compile-check locally first — it catches most of it and needs no second host.** A cross-build proves the windows-gated tree still compiles, including the in-graph proto package a plain `GOOS=windows go build` can't resolve:
+Your editor reports the same missing import. You can ignore it.
 
-```
+### Renovate
+
+Renovate runs these steps on its own branches, using the scripts in `scripts/renovate/`. If one of its branches still fails, check it out and fix it by hand:
+
+- **Go dependency:** run the four commands above.
+- **`MODULE.bazel` or Bazel version:** run `bazel mod deps --lockfile_mode=update` and commit `MODULE.bazel.lock`. CI rejects an outdated lockfile.
+
+## Working on another platform
+
+macOS can't test the Windows code, Windows can't test the macOS code, and Linux can't test either. Bazel skips code that the host can't build, so the tests pass without covering it. CI runs the tests on all three platforms.
+
+To check from any host that the Windows code compiles:
+
+```sh
 bazel build --platforms=@rules_go//go/toolchain:windows_amd64 -- \
   //cmd/runnyd //cmd/runnyctl //internal/winhcs/... \
   -//internal/winhcs/log:log_test -//internal/winhcs/oc:oc_test
 ```
 
-The two excluded test targets are not optional: cross-compiling a windows `go_test` needs a windows test-execution platform this host doesn't have. This is the same command CI's Linux lane runs.
+Bazel can't cross-compile tests. To check that a package's tests compile, use `go vet`. It works only for packages that don't import the generated protobuf code:
 
-**Windows-only `_test.go` files are the blind spot in that check** — Bazel can't cross-build them, so a test file that doesn't compile passes the cross-build and fails only on the Windows lane. For a package that doesn't import the generated proto, `go vet` type-checks the test sources without Bazel:
-
-```
+```sh
 GOOS=windows go vet ./internal/opacl/
 ```
 
-**Executing the suite needs a real Windows host.** With the tree there:
+To run the tests on a Windows host:
 
-```
+```sh
 bazel --output_base=C:/b test --config=ci --test_env=USERPROFILE -- //... -//apps/Runny/...
 ```
 
-Four things in that line are load-bearing, each earned:
+`--output_base` keeps paths under the Windows length limit. Use a forward slash, because Git Bash removes the backslash from `C:\b`. `--test_env=USERPROFILE` passes your home directory to the tests.
 
-- **`--output_base=C:/b`** — Bazel's default per-workspace-hash path under `%USERPROFILE%` nests deep enough to hit `MAX_PATH`. Forward slashes, not `C:\b`: in Git Bash an unquoted `\b` loses its backslash before Bazel sees it, and Bazel accepts forward-slash paths on Windows natively.
-- **`--test_env=USERPROFILE`** — Bazel's local test sandbox doesn't pass `USERPROFILE` through by default on Windows the way it does `HOME` on unix, and `os.UserHomeDir` needs it.
-- **`-//apps/Runny/...`** — a SwiftUI target that cannot build off darwin.
-- **`core.autocrlf false`, set before cloning** — mangled line endings in checked-out fixtures are a one-way trip, not something to fix up afterwards.
+**CI never boots a guest.** If you change how guests boot or how runny connects to them, test it on a real host. On macOS, sign the daemon first:
 
-The pre-push hook works here unchanged — it excludes `//apps/Runny/...` on every host for exactly this reason.
-
-CI never boots guests on either platform (GitHub's macOS runners are VMs themselves, and the Windows runners have no nested-virtualization guarantee), so anything that actually starts a compute system is verified on a real host, by hand.
+```sh
+codesign -s - --entitlements tools/sign/runnyd.entitlements --force bazel-bin/cmd/runnyd/runnyd_/runnyd
+```
 
 ## Code conventions
 
-- **gofumpt formatting and nogo analysis** ride the build; don't fight them.
-- **Errors:** wrap with `%w` and context at each boundary; sentinel errors as package-level `var Err...`. No panics outside `main` initialization — a daemon that panics drops its VMs.
-- **Deadlines:** any function that touches a guest, the network, or a subprocess takes a `context.Context` and honors it. SSH clients are constructed only by `internal/sshx` (ADR-0002).
-- **Build constraints:** vz-touching code is `//go:build darwin` with interface seams so the FSM and everything above it tests on Linux.
-- **Logging:** structured (`log/slog`) to the daemon's file sink + ring buffer; never `fmt.Print*` in the daemon.
+- Wrap errors with `%w` and say what failed. Don't panic after startup, because a crash ends every running job.
+- Pass a context with a time limit to every function that calls a guest, the network, or another process. Create SSH clients only in `internal/sshx`.
+- Put platform code behind an interface, so that the state machine's tests run on every host.
+- Log with `log/slog`. Text printed with `fmt.Print` doesn't reach the daemon's log.
 
 ## Commits and pull requests
 
-- **Conventional Commits**, validated by the commit-msg hook (`@commitlint/config-conventional`); the type enum is owned by `commitlint.config.mjs`. Wrap body lines at 100 characters.
-- **Atomic commits** — one logical change each, describable in a sentence without "and".
-- **Hooks (lefthook):** pre-commit formats staged files (restaging fixes) and zizmor-audits staged workflow files (offline); commit-msg runs commitlint; pre-push runs `bazel build` + `bazel test`. Do not bypass them.
-- **Squash-merge** — the PR title becomes the shipped subject (gated by `pr-title.yml`); the PR body becomes the commit body, so write it as "what shipped". Split multi-phase work into multiple PRs, each one logical change.
-- **Merge changes to `main` through a pull request** that passes the required checks. [`docs/security.md`](docs/security.md) describes the branch protection.
+- Use [Conventional Commits](https://www.conventionalcommits.org/), with body lines of 100 characters or fewer.
+- Put one logical change in each commit and each pull request.
+- We squash pull requests. The title becomes the commit subject, and the description becomes the body. Describe what changed and why.
+- Don't bypass the git hooks. They format the code, check the commit message, audit workflow files, and run the build and tests before a push.
+- GitHub requires only some CI jobs. Check the result of every job before you merge.
 
 ## CI
 
-GitHub Actions run on every PR and push to `main`: `ci.yml` (Linux: build/test/format, plus the windows/amd64 cross-build; macOS: darwin targets + an ad-hoc-signed `runnyd` artifact; Windows: the suite *executed* on `windows-2022`, which is what the Linux lane's cross-build can't do; race: `-race` rebuild; zizmor: workflow audit; coverage: combined Go+Swift lcov uploaded to Codecov, informational only per `codecov.yml` — no status check blocks) and `pr-title.yml`. Check the results of the race and coverage jobs before you merge, because GitHub allows a merge when they fail. CI never boots guests — GitHub's macOS runners are VMs themselves — so VM-touching verification happens on a real host.
-
-The Windows lane excludes only `//apps/Runny/...`. In particular `//internal/sysdaemon` is **not** excluded: it once was, on the grounds that the package was macOS-LaunchDaemon-only, which stopped being true when the SCM installer landed — leaving the one package that installs the daemon as a Windows service with no CI executing its tests on Windows at all. Sixteen tests had never run. If you exclude a target from a platform lane, the justification has to stay true as the target changes.
-
 ### CI security
 
-The posture these workflows implement — SHA-pinned actions, cold cache-isolated artifact builds, least-privilege tokens, environment-scoped release secrets, zizmor auditing — is the canonical subject of [`docs/security.md`](docs/security.md). When you touch CI, preserve it:
+[`docs/security.md`](docs/security.md) explains the reasons for these rules. Follow them when you change a workflow:
 
-- **Pin every new action by commit SHA** (the tag in a trailing comment), never by a movable tag; Renovate updates the pins.
-- **Keep caches out of the `artifact` job** — Bazel/tool caches are restored only in build/test jobs so a poisoned cache cannot reach a deployable binary. Preserve this when adding release workflows.
-- **`persist-credentials: false`** on every checkout; declare per-job permissions, not workflow-level.
-- **Fix zizmor findings rather than suppress them.** The hook audits staged workflows offline; the CI job runs zizmor-action (auditor persona) online and fails on any finding (it also uploads SARIF to the Security tab — a dismissal there does not unblock the gate). A real suppression needs an inline `# zizmor: ignore[rule]` whose justification survives review.
-- **GitHub App tokens (`create-github-app-token`) always declare `permission-*` inputs** — an unscoped token inherits every permission the App installation has. Jobs that mint App tokens declare `environment: releaser-app`; jobs that sign artifacts declare `environment: release`. No job needs both.
+- Pin each action to a commit SHA, with the version in a comment. Renovate updates both.
+- Don't restore a cache in a job that builds a release binary. A poisoned cache could change what we ship.
+- Set `persist-credentials: false` on every checkout, and give each job only the permissions it needs.
+- List `permission-*` inputs on every `create-github-app-token` step. Without them, the token gets every permission the App has.
+- Use the `releaser-app` environment for jobs that create App tokens, and `release` for jobs that sign. No job needs both.
+- Fix what zizmor (the workflow auditor) reports. If a finding is wrong, add `# zizmor: ignore[rule]` and a reason. Dismissing it in GitHub's Security tab doesn't make the check pass.
 
 ### Codesigning tiers
 
-- **Ad-hoc (current)**: CI signs `runnyd` with `codesign -s -` plus the virtualization entitlement; the artifact boots VMs on any host. No setup required.
-- **Developer ID (when distribution matters)**: requires an Apple Developer Program membership. Export the Developer ID Application certificate as `.p12` and provision it (plus the App Store Connect notary key) onto the `release` environment via `tools/setup-secrets.sh`. The signing workflow upgrade lands once those secrets exist.
+- **Ad hoc:** used for local builds, pull requests, and `main`. The daemon can boot guests, but macOS blocks the app when someone downloads it.
+- **Developer ID:** used for releases. Apple also notarizes the result. The certificate and notary key are secrets in the `release` environment, and `tools/setup-secrets.sh` uploads them. If the certificate is missing, the release gets an ad hoc signature. If the notary key is missing, the release isn't notarized.
 
-**Clean-machine Gatekeeper check before a release tag.** The `.app` now carries `runnyd`/`runnyctl` as nested Mach-Os, signed inside-out. `bazel test`'s `bundle_contents_test` proves each is validly signed, but on the build host that only attests the local/ad-hoc trust — it cannot prove Apple *notarized the nested binaries* so Gatekeeper accepts them offline. Before tagging a release, verify the notarized `.dmg` on a clean machine (or a fresh VM with networking off, forcing offline ticket validation): `spctl -a -vv Runny.app` must report `accepted` / `source=Notarized Developer ID`, and launching it must not be blocked. This is the one gate the build host can't run; skipping it ships a bundle that passes CI yet Gatekeeper-rejects on a user's Mac.
+### Before a release
 
-On that same clean machine — at the **minimum supported macOS** and in a **GUI login session** (the prompt only renders there) — also confirm the app-managed daemon path: install the agent, boot a guest, and verify the **Local Network prompt names `runnyd`** and the grant sticks. The daemon embeds no `NSLocalNetworkUsageDescription` because a signed bare per-user LaunchAgent raises the prompt on its own (verified on a later macOS; this gate re-confirms it on the floor version, where Local Network TCC first shipped). The grant must also **survive a version upgrade** (re-launch an upgraded build against an existing grant → no re-prompt), which holds only while the bundled `runnyd`'s signing identity stays stable across releases.
+CI can't check how macOS treats a downloaded app. Test the notarized `.dmg` on a clean Mac that runs the oldest supported macOS version:
 
-## Boundaries
-
-- `bazel-*` symlinks and `node_modules/` are generated; never edit them.
-- `MODULE.bazel.lock` is generated by Bazel; do not hand-edit.
-- `.env` / `user.bazelrc` hold local settings or secrets; never commit them.
+1. Disconnect from the network, then run `spctl -a -vv Runny.app`. It must print `accepted` and `source=Notarized Developer ID`.
+2. Open the app. macOS must not block it.
+3. Reconnect, install the daemon from the app, and boot a guest. The Local Network prompt must name `runnyd`.
+4. Install a newer build over this one. macOS must not ask for Local Network access again.

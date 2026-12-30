@@ -828,7 +828,7 @@ func (c *ctl) renderReload(resp *runnyv1.ReloadResponse) error {
 	warn()
 	c.renderChecks(resp.GetFailedChecks())
 	if d := resp.GetDraining(); d != "" {
-		fmt.Fprintf(c.out, "WARNING: the daemon is already draining (%s), and the respawn WILL load this invalid config. Fix it with `runnyctl edit-config` before the drain finishes, or the daemon will crash-loop when it respawns. If that happens, check launchd.err.log and run `runnyd -doctor`.\n", d)
+		fmt.Fprintf(c.out, "WARNING: the daemon is already draining (%s) and the respawn WILL load this invalid config. Fix it with `runnyctl edit-config` before the drain finishes, or the daemon will crash-loop when it respawns. If that happens, check launchd.err.log and run `runnyd -doctor`.\n", d)
 	}
 	return fmt.Errorf("reload refused: the new config failed validation; the running daemon is unchanged")
 }

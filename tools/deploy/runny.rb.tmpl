@@ -48,15 +48,18 @@ class Runny < Formula
                 https://github.com/bojanrajkovic/runny/blob/main/docs/onboarding.md
 
         Desktop / per-user:
-            Open Runny.app, then Settings -> Daemon -> "Start runnyd at login"
+            Run this without sudo:
+                runnyctl install-daemon --user
 
-      If an old `brew services`-managed runnyd is still registered, remove it:
+      If an old `brew services`-managed runnyd is still registered, remove it before
+      you run install-daemon:
           brew services stop runny 2>/dev/null
           launchctl bootout gui/$(id -u)/com.coderinserepeat.runnyd 2>/dev/null
           rm -f ~/Library/LaunchAgents/homebrew.mxcl.runny.plist
 
-      A launchd-started runnyd of any uid is auto-allowed Local Network access —
-      no GUI prompt. See the runny deploy docs for full migration instructions.
+      macOS grants the system daemon Local Network access without a prompt. For the
+      per-user agent, it asks once, when the first guest starts. See the runny deploy
+      docs for full migration instructions.
     TEXT
   end
 

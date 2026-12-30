@@ -10,6 +10,7 @@ go_library(
         "scmcmds.go",
         "stage.go",
         "sysdaemon.go",
+        "useragent.go",
     ],
     importpath = "github.com/bojanrajkovic/runny/internal/sysdaemon",
     visibility = ["//:__subpackages__"],
@@ -82,11 +83,13 @@ go_test(
         "stage_test.go",
         "sysdaemon_darwin_test.go",
         "sysdaemon_test.go",
+        "useragent_test.go",
     ],
     embed = [":sysdaemon"],
     deps = [
         "//internal/home",
         "//internal/opacl",
+        "@net_howett_plist//:plist",
     ] + select({
         "@rules_go//go/platform:windows": [
             "@org_golang_x_sys//windows",

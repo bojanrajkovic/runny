@@ -81,7 +81,7 @@ An operator can also add a key while a job is running. The cycle record then lis
 
 ## What runs with extra privileges
 
-Two `runnyctl` commands always need root or an elevated prompt: `install-daemon` and `uninstall-daemon`. On macOS, `upgrade-daemon` and `edit-config` also need `sudo` if your account can't read the GitHub App private key. After the installation, the daemon runs as an account that can't log in: `_runny` on macOS, or `NT SERVICE\runnyd` on Windows. Only that account, the operators, and administrators can open the runny folder.
+Two `runnyctl` commands need root or an elevated prompt: `install-daemon` and `uninstall-daemon`. On macOS, `upgrade-daemon` and `edit-config` also need `sudo` if your account can't read the GitHub App private key. If you pass `--user` to `install-daemon` or `uninstall-daemon` on macOS, the command manages a daemon for your own account, and you run it without `sudo`. After the installation, the system daemon runs as an account that can't log in: `_runny` on macOS, or `NT SERVICE\runnyd` on Windows. Only that account, the operators, and administrators can open the runny folder.
 
 On macOS, this protection works only while root owns `/Library/Application Support`, which is the default. If another account could write there, it could replace the runny folder.
 

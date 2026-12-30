@@ -20,6 +20,11 @@ func requireInstallPrivilege(name string) error {
 	return nil
 }
 
+// requireUserInstall always refuses, because only macOS has per-user installs.
+func requireUserInstall(name string) error {
+	return fmt.Errorf("%s --user is supported only on macOS", name)
+}
+
 // operatorFallback is the implicit operator source when --operator is not
 // passed: the user running the elevated prompt. user.Current().Username is
 // "DOMAIN\name" — both user.Lookup and icacls accept that form.

@@ -99,6 +99,7 @@ type recordedRun struct {
 	readOut     string            // its stdout (the account's attributes), when readErr is nil
 	listOut     map[string]string // attr -> `dscl -list` output
 	printLoaded bool              // does `launchctl print system/<label>` find the job?
+	printFails  bool              // does `launchctl print` time out?
 }
 
 func (r *recordedRun) run(_ context.Context, name string, args ...string) (string, error) {
@@ -112,6 +113,9 @@ func (r *recordedRun) run(_ context.Context, name string, args ...string) (strin
 	case name == "/usr/bin/dscl" && strings.Contains(joined, "-list /Users UniqueID"):
 		return r.listOut["UniqueID"], nil
 	case name == "/bin/launchctl" && len(args) > 0 && args[0] == "print":
+		if r.printFails {
+			return "", errors.New("launchctl print: timed out")
+		}
 		if r.printLoaded {
 			return "com.coderinserepeat.runnyd = { ... }", nil
 		}

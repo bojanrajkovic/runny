@@ -7,12 +7,12 @@ runny stores its config, images, logs, and a record of each job cycle in one fol
 | Installation | Runny folder | Runs as |
 | --- | --- | --- |
 | macOS system daemon (headless) | `/Library/Application Support/runny` | `_runny` |
-| macOS per-user agent (desktop), installed by the Runny app | `~/.runny` | you |
+| macOS per-user agent (desktop), installed by `runnyctl install-daemon --user` or the Runny app | `~/.runny` | you |
 | Windows service | `C:\ProgramData\runny` | `NT SERVICE\runnyd` |
 
 You can't move the runny folder. If `/Library/Application Support/runny` or `C:\ProgramData\runny` exists, `runnyctl` and the app always use it, even when the system daemon is stopped. On macOS, keep the whole folder on one APFS volume. runny clones disk images, and macOS can't clone a file to another volume.
 
-The daemon writes its log to `logs/runnyd.log` in the runny folder. If the daemon doesn't start, read `logs/launchd.err.log` for a macOS system daemon, or `logs\service.err.log` on Windows.
+The daemon writes its log to `logs/runnyd.log` in the runny folder. If the daemon doesn't start, read `logs/launchd.err.log` for a macOS daemon that `runnyctl` installed, or `logs\service.err.log` on Windows.
 
 ## Configuration
 
@@ -200,6 +200,30 @@ The script doesn't install a config. On a new Mac, run `sudo /usr/local/libexec/
 
 **`sudo runnyctl uninstall-daemon` deletes the whole runny folder,** including the config and the GitHub App private key. Back up `config.yaml` first if you want to keep it. The command keeps the `_runny` account for a later install. [ADR-0020](architecture-decisions/0020-headless-system-daemon.md) explains why it deletes the folder.
 
+### Per-user agent
+
+`install-daemon --user` installs a daemon that runs as you while you're logged in to the Mac. Log in at the Mac's desktop, and run these commands without `sudo`:
+
+```sh
+brew install bojanrajkovic/tap/runny
+runnyctl install-daemon --user
+```
+
+Then add your config:
+
+1. Copy the GitHub App private key into `~/.runny`.
+2. Write `~/.runny/config.yaml`. You can't combine `--user` with `--config`, so create this file yourself.
+3. Run `runnyctl doctor` to check the result.
+
+Until the config is valid, the daemon exits, and launchd keeps restarting it. When the first guest starts, macOS asks whether `runnyd` can find devices on your local network. Allow it, because runnyd connects to its guests over that network.
+
+`install-daemon --user` stops with an error in two cases:
+
+- **`/Library/Application Support/runny` exists.** While that folder exists, `runnyctl` connects only to the system daemon.
+- **The Runny app already installed the agent.** Turn the daemon off in the app first.
+
+To remove the agent, run `runnyctl uninstall-daemon --user`. The command ends any running job, but it keeps `~/.runny`. It removes only an agent that `runnyctl` installed, so an agent that the Runny app installed keeps running.
+
 ### The Runny app
 
 The app installs the daemon for your own account, and only if the Mac has no system daemon. [What the app may manage](architecture/runny-app.md#what-the-app-may-manage) has the details. If you turn off **Settings → Daemon → Start runnyd at login**, any running job ends.
@@ -248,7 +272,7 @@ Stopping the daemon ends any running job. Each of these stops the daemon:
 - `launchctl bootout`
 - `Stop-Service`
 - `choco upgrade`
-- `runnyctl uninstall-daemon`
+- `runnyctl uninstall-daemon`, with or without `--user`
 - turning the daemon off in the Runny app
 
 `runnyctl reload` and `runnyctl upgrade-daemon` wait for running jobs to finish, so use them when you can. If you have to stop the daemon, let its slots finish first. To list the slots, run `runnyctl status`.
@@ -269,7 +293,18 @@ sudo launchctl bootout system/com.coderinserepeat.runnyd
 sudo launchctl bootstrap system /Library/LaunchDaemons/com.coderinserepeat.runnyd.plist
 ```
 
-For a macOS per-user agent, turn **Settings → Daemon → Start runnyd at login** off and on in the Runny app.
+For a macOS per-user agent that `runnyctl` installed:
+
+```sh
+# Restart
+launchctl kickstart -k gui/$(id -u)/com.coderinserepeat.runnyd
+
+# Stop, then start again later
+launchctl bootout gui/$(id -u)/com.coderinserepeat.runnyd
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.coderinserepeat.runnyd.plist
+```
+
+If the Runny app installed the agent, turn **Settings → Daemon → Start runnyd at login** off and on in the app.
 
 For a Windows service, from an elevated prompt:
 
@@ -336,8 +371,8 @@ To check the permission, run `runnyctl doctor` while a guest is starting, and lo
 
 If the check fails:
 
-- **For a per-user agent,** open **System Settings → Privacy & Security → Local Network** and turn on `runnyd`. Then turn **Settings → Daemon → Start runnyd at login** off and on in the Runny app.
-- **If `runnyd` isn't in that list,** log in at the Mac's desktop and open the Runny app there. Accept the prompt when the first guest starts.
+- **For a per-user agent,** open **System Settings → Privacy & Security → Local Network** and turn on `runnyd`. Then [restart the agent](#stopping-or-restarting-the-daemon).
+- **If `runnyd` isn't in that list,** log in at the Mac's desktop. Run `runnyctl install-daemon --user` there, or open the Runny app if it installed the agent. Accept the prompt when the first guest starts.
 - **For a system daemon,** run `sudo launchctl print system/com.coderinserepeat.runnyd` to check that launchd started it.
 
 If it still fails, stop the daemon and run `runnyd -config <path to config.yaml>` in an SSH session, with a copy of the config that your account can read. If guests work there, the permission is the problem. If they don't, look for another network problem.

@@ -51,7 +51,8 @@ class RunnyBeta < Formula
                 https://github.com/bojanrajkovic/runny/blob/main/docs/onboarding.md
 
         Desktop / per-user:
-            Open Runny.app, then Settings -> Daemon -> "Start runnyd at login"
+            Run this without sudo:
+                runnyctl install-daemon --user
 
       To go back to stable: brew uninstall runny-beta && brew install runny
     TEXT

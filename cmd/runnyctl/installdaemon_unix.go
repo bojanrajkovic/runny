@@ -27,6 +27,19 @@ func requireInstallPrivilege(name string) error {
 	return nil
 }
 
+// requireUserInstall refuses install-daemon --user and uninstall-daemon --user on
+// platforms other than macOS, and when run as root. Root has its own home and gui
+// domain, so the command would act on root's account instead of the user's.
+func requireUserInstall(name string) error {
+	if runtime.GOOS != "darwin" {
+		return fmt.Errorf("%s --user is supported only on macOS", name)
+	}
+	if os.Geteuid() == 0 {
+		return fmt.Errorf("%s --user must not run as root: run `runnyctl %s --user` without sudo", name, name)
+	}
+	return nil
+}
+
 // operatorFallback is the implicit operator source when --operator is not
 // passed: the human who ran sudo.
 func operatorFallback() string { return os.Getenv("SUDO_USER") }

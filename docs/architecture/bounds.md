@@ -36,9 +36,9 @@ Picking the right kind *is* picking the right magnitude:
   at once: too short and it kills a healthy slow pull, too long and it is useless
   as a backstop — the two failure modes a magnitude-mismatched bound always
   produces.
-- **Job execution** — unbounded by design. The daemon refuses a drain budget on
-  purpose: the only way a budget could fire is by killing a running job, the
-  failure this project exists to avoid.
+- **Job execution** — bounded by `limits.max_job_duration`, which the operator
+  sets. A drain waits until every running job finishes or reaches that limit. A
+  shorter limit on the drain would end jobs early.
 
 A wait *on* one of these (a peer serialized behind another slot's pull) is the
 **delegated** bound: it ends exactly when the operation it waits on ends. The

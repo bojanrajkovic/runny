@@ -82,9 +82,7 @@ run concurrently.
 
 Identical on every platform, so it lives in one place: follow
 [docs/onboarding.md § 1](onboarding.md#1-create-the-github-app) and come back
-with the **App ID** and the downloaded `.pem`. The short version is one App,
-**Self-hosted runners: Read and write** and nothing else, webhooks off,
-installed on the org or the exact repositories you will target.
+with the **App ID** and the downloaded `.pem`.
 
 ## 2. Install runny
 
@@ -139,10 +137,9 @@ note that `guest_env` and `guest_setup` are **refused at load** for a windows
 pool, because the runner launches through the image's own launcher rather than
 an injectable shell script. Bake what they would have set into the image.
 
-`private_key_path` names where the `.pem` from step 1 lives **right now**. It
-is read verbatim, so it must be an absolute path — and on this platform that
-means a drive-qualified one. `install-daemon --config` copies the key into the
-home and rewrites this path to point there; you do not hand-place it.
+`private_key_path` is the current location of the `.pem` file from step 1.
+`install-daemon --config` copies the key into the runny home and changes the path
+to point to the copy.
 
 Everything else takes a default. The ones worth knowing are the same across
 platforms and are listed in
@@ -183,7 +180,8 @@ What you get:
   access, unlike POSIX owner bits, so the ACL is the whole story. Both entries
   inherit, and nothing below the home is protected — so a revoke against the
   home reaches every artifact under it.
-- Logs at `C:\ProgramData\runny\logs\service.err.log`.
+- The daemon log at `C:\ProgramData\runny\logs\runnyd.log`. Startup errors and
+  crash output go to `service.err.log` in the same folder.
 - SCM recovery configured to restart a failed service, the role `KeepAlive`
   plays on darwin.
 
@@ -217,8 +215,9 @@ query recipes.
 ## Where to go next
 
 - **Upgrades** → [docs/deploy.md](deploy.md#windows). `choco upgrade runny`
-  handles the service for you, because Windows locks the image file of a
-  running process. `runnyctl upgrade-daemon` is darwin-only and refuses here.
+  restarts the service and **ends any running job**. [Let the slots finish
+  first](deploy.md#stopping-or-restarting-the-daemon). `runnyctl upgrade-daemon`
+  works only on macOS.
 - **Editing config, troubleshooting, migration** → [docs/deploy.md](deploy.md).
   Apply an edit with `runnyctl edit-config` or `runnyctl reload`, never by
   killing the service.

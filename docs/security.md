@@ -7,19 +7,20 @@ the decision or rule behind it. Other docs point here rather than restating.
 
 ## Supply chain and CI
 
-- **Workflows are audited by [zizmor](https://github.com/zizmorcore/zizmor)** on
-  every commit (pre-commit) and in CI; findings fail the build. The workflows
-  are themselves attack surface — template injection, unpinned actions,
-  over-broad permissions, leaked tokens — and zizmor is the gate over them.
+- **[zizmor](https://github.com/zizmorcore/zizmor) audits the workflows** in CI and
+  before each commit that changes a workflow file. It looks for template injection,
+  unpinned actions, over-broad permissions, and leaked tokens. Any finding fails the
+  check.
 - **Every action is pinned by commit SHA**, never a movable tag; Renovate keeps
   the pins current.
 - **Release artifacts build cold** — no Bazel or tool cache feeds the artifact
-  job, so a poisoned cache cannot reach a deployable binary — and every build
-  carries a **provenance attestation**. The Homebrew cask (`runny-app`) is
+  job, so a poisoned cache cannot reach a deployable binary. CI generates a
+  **provenance attestation** only for builds from `main` and from release tags. The
+  Homebrew cask (`runny-app`) is
   rendered in the same release job from `tools/deploy/runny-app.rb.tmpl`,
   pointing at the same attested, notarized `.dmg`; no new signing posture.
 - **Checkouts never persist credentials**; workflow permissions are
-  least-privilege, declared per job, and GitHub App tokens declare explicit
+  least-privilege, and GitHub App tokens declare explicit
   `permission-*` scopes rather than inheriting the installation's full rights.
 - **Release credentials are environment-scoped, one environment per trust
   domain**: the `releaser-app` environment holds the GitHub App key (jobs that
@@ -27,8 +28,10 @@ the decision or rule behind it. Other docs point here rather than restating.
   holds signing/notary credentials (the artifact-signing job; `v*` tag refs
   only). A job declares at most one — token-minting jobs can never read
   signing keys. Provisioning is `tools/setup-secrets.sh`.
-- **`main` is protected**: pull-request-only, required status checks, signed
-  commits, linear history, no force-push or deletion.
+- **The "Protect Main" ruleset protects `main`.** Every change needs a pull request
+  that passes the required checks, and GitHub allows only squash merges. The
+  ruleset also blocks force-pushes and branch deletion. Repository admins can
+  bypass the ruleset.
 - **Secret scanning and push protection** are enabled on the repository.
 
 The rules a contributor follows to keep this intact live in
@@ -109,9 +112,11 @@ By default (`ssh_hardening: rotate`,
 the first authenticated session of each cycle mints an in-memory ed25519
 keypair, installs the public key, **disables password authentication** in the
 guest, and reconnects authenticated by the key with the guest's **host keys
-pinned**. The private key never touches disk and dies with the daemon; the
-guest cannot outlive it (in-process VMs,
-[ADR-0008](architecture-decisions/0008-native-virtualization-framework.md)).
+pinned**. runnyd keeps the private key only in memory, so the key is gone when the
+daemon exits. On a macOS host, the guests stop when the daemon exits
+([ADR-0008](architecture-decisions/0008-native-virtualization-framework.md)). On a
+Windows host, guests can keep running after the daemon crashes, and the daemon
+destroys them the next time it starts.
 The GitHub JIT config is minted strictly *after* the rotation, so it only
 ever crosses the keyed, pinned channel. Auth selection is exclusive — a guest
 that rejects the cycle key fails the cycle loudly rather than silently

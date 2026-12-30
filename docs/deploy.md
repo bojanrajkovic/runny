@@ -13,7 +13,7 @@ behaves:
 - macOS keeps **separate** local-network privacy state per user account. A
   per-user **LaunchAgent** is therefore subject to a one-time prompt — shown
   only in a GUI login session — after which the grant sticks (it survives
-  binary upgrades). This is the path runnyd installs today.
+  binary upgrades). The Runny app installs runnyd this way.
 - A **foreground child of `sshd`** inherits sshd's exemption and reaches guests
   with no prompt — handy for interactive debugging.
 - A runnyd that **self-daemonizes or reparents** away from launchd is neither a
@@ -32,8 +32,10 @@ unreachable, see "Troubleshooting: Local Network permission".
 
 ## Prerequisites
 
-- macOS on Apple Silicon, logged into a **GUI session** for the first install
-  (a desktop login, not a headless host — the TCC prompt only renders there).
+- macOS on Apple Silicon. For a per-user agent, log in at the Mac's desktop before
+  the first guest boots, because macOS shows the Local Network prompt only in a
+  **GUI login session**. A system daemon runs without a
+  GUI login session.
 - `runnyd` codesigned with the `com.apple.security.virtualization` entitlement.
   Ad-hoc signing boots VMs fine (`tools/sign/runnyd.entitlements`, ADR-0008);
   Developer ID is only needed for distribution.
@@ -90,18 +92,55 @@ pools:
       private_key_path: /Users/you/.runny/runner-app.pem
 ```
 
-`private_key_path` is read **verbatim** — no `~` or `$HOME` expansion — so it
-must be an absolute path (`internal/github/github.go`'s `os.ReadFile` gets
-whatever string is in the file). `runnyctl install-daemon --config` (below)
-and `runnyctl edit-config` both rewrite an authored path into the resolved
-home for you; hand-authoring a config yourself still needs the literal
-absolute path.
+The daemon reads `private_key_path` exactly as written and doesn't expand `~` or
+`$HOME`, so use an absolute path. `runnyctl install-daemon --config` (below) also
+accepts a `~/` or relative path: it copies the key into the runny home and
+changes the path to point to the copy. `runnyctl edit-config` leaves the path as
+you wrote it.
 
 The schema describes the file's **shape** — keys, types, enums, the
 org-or-owner/repo target. The **semantic** rules it can't cleanly express
 (duration positivity, runner-name length, the macOS guest cap) stay with the
 daemon: `runnyd -doctor` and the load-time validation remain authoritative, and
 a config that passes the schema can still be refused there with a precise error.
+
+### Time limits and retention
+
+Every setting below is optional. Put the `limits`, `deadlines`, and `retention`
+sections at the top level of `config.yaml`, beside `pools`. Durations are strings
+such as `90s` or `2h`. For example, if your jobs run longer than two hours, raise
+the job limit:
+
+```yaml
+limits:
+  max_job_duration: 4h
+```
+
+A cycle is one pass through a slot's work: start a guest, run one job, and
+destroy the guest. Each `deadlines` setting limits how long one step of the cycle
+can take. If a step runs over its limit, the cycle fails, and runnyd destroys the
+guest and tries again.
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `limits.max_job_duration` | `2h` | How long a job can run before runnyd ends it and destroys the guest |
+| `limits.max_idle` | `24h` | How long a runner waits for a job before runnyd replaces the runner. The replacement uses the latest version of the pool's image. |
+| `limits.max_debug_hold` | `2h` | The longest time that `runnyctl debug` can keep a guest running, and the time it uses when you don't pass `--hold` |
+| `limits.backoff_base` | `5s` | The first wait after a failed cycle. The wait doubles after each consecutive failure. |
+| `limits.backoff_cap` | `5m` | The longest wait after a failed cycle |
+| `limits.reconcile_interval` | `60s` | How often an idle slot checks that its runner is still registered with GitHub |
+| `deadlines.resolve` | `60s` | Looking up the current image and runner versions |
+| `deadlines.pull_stall` | `3m` | How long a download can go without receiving data. The total download time is unlimited. |
+| `deadlines.clone` | `10s` | Cloning the image's disk |
+| `deadlines.boot` | `30s` | Starting the guest |
+| `deadlines.await_ip` | `60s` | Waiting for the guest's IP address |
+| `deadlines.await_ssh` | `90s` | Waiting for the guest to accept SSH |
+| `deadlines.secure_ssh` | `15s` | Switching the guest from password login to an SSH key that runnyd generates for it |
+| `deadlines.mint_jit` | `30s` | Getting a runner registration from GitHub |
+| `deadlines.provision` | `180s` | Installing and starting the runner in the guest |
+| `deadlines.teardown` | `60s` | Destroying the guest. If the guest won't stop, runnyd waits for the other slots to finish their jobs, then restarts. |
+| `retention.cycles_per_slot` | `50` | How many cycle records to keep for each slot |
+| `retention.max_age` | `720h` | How long to keep a cycle record |
 
 ### Pulling from a private registry
 
@@ -434,9 +473,10 @@ and would leave the App key at rest after you believe runny is gone. The `_runny
 account is kept, so a reinstall reuses its uid and the recreated home's ownership
 stays valid. **Back up `config.yaml` first if you want to keep it.**
 
-Stop the daemon with `sudo launchctl bootout system/com.coderinserepeat.runnyd`,
-never by killing it: KeepAlive respawns it, which is what the ADR-0012 wedge
-restart and the ADR-0014 (config reload) drain-and-respawn depend on.
+Stop the daemon with `sudo launchctl bootout system/com.coderinserepeat.runnyd`.
+Don't kill the process, because launchd starts it again. `bootout` ends any
+running job, so read [Stopping or restarting the
+daemon](#stopping-or-restarting-the-daemon) first.
 
 ### Windows
 
@@ -457,8 +497,9 @@ counterpart to the Homebrew tap, with no server to run (ADR-0010). Chocolatey
 2.4.1 is the floor: earlier versions cannot resolve an explicit `--version`
 against a v3-only feed ([choco#3396](https://github.com/chocolatey/choco/issues/3396)).
 
-**Upgrading the binaries is `choco upgrade runny`, and the package handles the
-service for you:**
+**Upgrading ends any running job.** Let the slots finish first, as described in
+[Stopping or restarting the daemon](#stopping-or-restarting-the-daemon). Then
+upgrade:
 
 ```powershell
 choco upgrade runny
@@ -467,9 +508,9 @@ choco upgrade runny
 Windows locks the image file of a running process, and `install-daemon`
 registers the service against `lib\runny\tools\runnyd.exe` — inside the very
 directory Chocolatey replaces. So the package's `chocolateyBeforeModify.ps1`
-drains and stops `runnyd` before the swap, and `chocolateyInstall.ps1` starts it
-again if it was running. A drain that overruns ten minutes is escalated to a
-hard stop rather than left to race the file swap.
+stops `runnyd` before the swap, and kills the process if it's still running after
+ten minutes. After the swap, `chocolateyInstall.ps1` starts the service again if
+it was running before.
 
 Before restarting, the upgrade asks the **new** binary whether it accepts the
 config already in place (`runnyd -test-config`, local checks only — no network,
@@ -485,7 +526,7 @@ to the version you are upgrading *from*. Upgrading from a release older than the
 one that introduced it, stop the service yourself first:
 
 ```powershell
-Stop-Service runnyd     # drains; the SCM waits rather than force-killing
+Stop-Service runnyd     # ends any running job
 choco upgrade runny
 Start-Service runnyd
 ```
@@ -520,8 +561,9 @@ operator account Modify (Windows ownership confers no implicit access, unlike
 POSIX owner bits). Both entries inherit here, and nothing below the home is
 protected — Windows keeps a non-protected child in sync with the home in both
 directions, so a revoke against the home reaches every artifact, and artifacts
-stay readable without the mode-based arrangement darwin needs; logs land in
-`C:\ProgramData\runny\logs\service.err.log`. A failed service is restarted by
+stay readable without the mode-based arrangement darwin needs. The daemon log is
+`C:\ProgramData\runny\logs\runnyd.log`; startup errors and crash output go to
+`service.err.log` in the same folder. A failed service is restarted by
 the SCM's recovery policy, the same role KeepAlive plays on darwin.
 `uninstall-daemon` stops the service, deletes it, and removes the home — unlike
 darwin, nothing is kept for reinstall, since the service account has no uid to
@@ -624,9 +666,10 @@ What happens (ADR-0014, config reload):
   idle — **running jobs finish first** — then runnyd exits and launchd
   (KeepAlive, which is load-bearing here as for the wedge restart)
   cold-starts it on the new config. `runnyctl status`/`watch` show a
-  `DRAINING` banner naming the cause and the holdout slots; a multi-hour
-  job legitimately holds the reload (`runnyctl recycle <slot>` is the
-  explicit override — the system never kills a job on its own).
+  `DRAINING` banner with the reason for the drain and the slots that haven't
+  finished. The reload waits until every running job finishes or reaches
+  `limits.max_job_duration`. To end a job sooner, run `runnyctl recycle <slot>
+  --force`.
 - **Operator pauses do not survive the respawn.** Pause is in-memory; the
   acceptance output lists any paused slots, and a `runnyctl pause` issued
   mid-drain warns about it.
@@ -642,15 +685,60 @@ What happens (ADR-0014, config reload):
 
 A foreground `runnyd` (no launchd) exits after the drain with
 `restarting after drain: …` and stays down — the respawn is launchd's job.
-Relatedly, since SIGHUP is claimed for reload, a foreground runnyd whose
-terminal closes now drains gracefully instead of dying instantly;
-SIGINT/SIGTERM still shut down.
+If you close the terminal, a foreground runnyd receives SIGHUP and lets running
+jobs finish before it exits. Ctrl-C (SIGINT) and SIGTERM end any running job.
 
-The blunt fallback remains: `runnyctl pause` every slot, wait until each sits
-paused in BACKOFF (`runnyctl status`), then stop and let KeepAlive respawn —
-`sudo launchctl bootout system/com.coderinserepeat.runnyd` for a system daemon, or
-toggle the daemon off and back on in the Runny app for a per-user agent. Same
-effect, no validation.
+## Stopping or restarting the daemon
+
+Stopping the daemon ends any running job. Each of these stops it:
+
+- `launchctl bootout`
+- `Stop-Service`
+- `choco upgrade`
+- `runnyctl uninstall-daemon`
+- turning the daemon off in the Runny app
+
+`runnyctl reload` and `runnyctl upgrade-daemon` wait for running jobs to finish,
+so use them when you can. If you have to stop the daemon, let its slots finish
+first. Each slot runs one guest at a time. To list the slots, run `runnyctl
+status`.
+
+1. Run `runnyctl pause <slot>` for every slot. A paused slot finishes its current
+   job, destroys the guest, and doesn't start another guest.
+2. A paused slot that has already started a guest can still accept one job. To
+   prevent that, run `runnyctl recycle <slot>` for each slot that isn't running a
+   job. If `recycle` returns an error because a job has started, let that job
+   finish.
+3. Wait until `runnyctl status` shows `BACKOFF*` for every slot. The `*` means
+   that the slot is paused.
+4. Run the command for your installation.
+
+For a macOS system daemon:
+
+```sh
+# Restart
+sudo launchctl kickstart -k system/com.coderinserepeat.runnyd
+
+# Stop, then start again later
+sudo launchctl bootout system/com.coderinserepeat.runnyd
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.coderinserepeat.runnyd.plist
+```
+
+For a macOS per-user agent, turn the daemon off and on in the Runny app's
+Settings pane.
+
+For a Windows service, from an elevated prompt:
+
+```powershell
+# Restart
+Restart-Service runnyd
+
+# Stop, then start again later
+Stop-Service runnyd
+Start-Service runnyd
+```
+
+A restart clears every pause, so the slots start accepting jobs again.
 
 ## Upgrading the daemon binary (headless)
 
@@ -669,10 +757,10 @@ checks only, no network) and reads the JSON verdict:
 
 - **OK** → it issues the drain-gated reload (running jobs finish first, then
   launchd cold-starts the new binary), the same path as `runnyctl reload --wait`.
-- **Warn** → it prints the warnings and refuses unless you pass `-force`; the
+- **Warn** → it prints the warnings and refuses unless you pass `--force`; the
   upgrade still works, the config just has a soft footgun (e.g. an aggregate
   resource overcommit or a too-short deadline).
-- **Error** → it prints the incompatibility and refuses; `-force` does **not**
+- **Error** → it prints the incompatibility and refuses; `--force` does **not**
   override a hard error. This is the case the gate exists for: a schema change
   the new binary rejects is blocked here instead of crash-looping the respawn
   under launchd KeepAlive.
@@ -713,10 +801,9 @@ daemon is denied.)
 If `local-network` is not ok:
 
 1. Open **System Settings → Privacy & Security → Local Network**. If `runnyd`
-   is listed, enable it, then restart the daemon: `sudo launchctl bootout
-   system/com.coderinserepeat.runnyd` for a system daemon (KeepAlive respawns
-   it), or toggle the daemon off and back on in the Runny app's Settings pane
-   for a per-user agent.
+   is listed, enable it, then restart the daemon. For a system daemon, run `sudo
+   launchctl kickstart -k system/com.coderinserepeat.runnyd`. For a per-user
+   agent, turn the daemon off and on again in the Runny app's Settings pane.
 2. If it is not listed, the daemon has never run where macOS could ask. For a
    per-user agent, the Runny app surfaces a grant card proactively when the
    grant is missing — open the app from a terminal **in the GUI session** (not
@@ -733,17 +820,34 @@ If `local-network` is not ok:
 
 ## Troubleshooting: SSH into a guest
 
-Hardened guests (the default, `ssh_hardening: rotate` — see
-[security.md](security.md) "Guest access") **refuse password SSH** for the
-rest of the cycle: mid-cycle `ssh admin@<guest-ip>` fails with
-`Permission denied` by design, and the per-cycle private key lives only in
-runnyd's memory. For interactive debugging, set `ssh_hardening: off` on the
-pool and apply it with **`runnyctl reload`** (see "Applying config changes" —
-runnyd reads config once at startup, so a recycle alone keeps the old setting,
-and a hard restart kills in-flight jobs),
-then SSH into a fresh guest with the pool password. Re-enable hardening and
-reload again when done. (On-demand operator key injection into a live hardened guest is
-tracked in [#39](https://github.com/bojanrajkovic/runny/issues/39).)
+Use `runnyctl debug`, which installs your public key in the guest and opens an
+SSH session:
+
+```sh
+runnyctl debug <slot>
+```
+
+By default, the command installs `~/.ssh/id_ed25519.pub`. To use another key, pass
+its path with `--pubkey`. What happens next depends on the slot's state in
+`runnyctl status`:
+
+- **`LISTENING`** (waiting for a job): the slot stops accepting jobs, and runnyd
+  keeps the guest running so you can use it.
+- **`JOB`** (running a job): the job finishes first, and then runnyd keeps the
+  guest running. The cycle record includes your key's fingerprint, because the
+  key was in the guest during the job.
+- **`DEBUG`** (kept running by an earlier `runnyctl debug`): running the command
+  again extends the time that the guest stays up.
+
+The command fails in any other state.
+
+The hold is the time that runnyd keeps the guest running for you. Set it with
+`--hold`, such as `--hold 30m`. The default is `limits.max_debug_hold`. When the
+hold ends, runnyd destroys the guest. To end it sooner, run `runnyctl recycle
+<slot> --force`.
+
+Password SSH fails with `Permission denied` by default, because runnyd turns off
+password login in each guest. See [security.md](security.md) "Guest access".
 
 ## Migrating from another runner manager
 

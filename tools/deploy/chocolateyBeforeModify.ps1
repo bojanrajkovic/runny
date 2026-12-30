@@ -8,9 +8,11 @@
 # swapped. This is the only hook that runs early enough to prevent that.
 #
 # Chocolatey treats a hook failure as non-blocking: it logs and carries on into
-# the file swap regardless. So this must not "try and give up" — if the graceful
-# drain does not finish, it escalates to a hard stop, because proceeding with the
-# service still running is the one outcome we cannot allow.
+# the file swap regardless. If the service doesn't stop within ten minutes, this
+# script kills the process. Otherwise Chocolatey would replace the files of a
+# running service.
+#
+# Stopping the service ends any running job.
 #
 # No-ops cleanly when the service does not exist, which is the normal case for
 # anyone who installed the package only for runnyctl.
@@ -18,7 +20,7 @@
 $ErrorActionPreference = 'Continue'
 
 $svcName = 'runnyd'
-$drainTimeout = [TimeSpan]::FromMinutes(10)
+$stopTimeout = [TimeSpan]::FromMinutes(10)
 
 $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
 if (-not $svc) {
@@ -37,11 +39,11 @@ try { New-Item -ItemType File -Path $flag -Force | Out-Null } catch {
     Write-Warning "runny: could not record service state at $flag; you may need to start $svcName by hand after the upgrade."
 }
 
-Write-Host "runny: stopping $svcName so its binary can be replaced (the daemon drains its fleet first; this can take a few minutes)..."
+Write-Host "runny: stopping $svcName so its binary can be replaced. This ends any running job."
 $sw = [Diagnostics.Stopwatch]::StartNew()
 Stop-Service -Name $svcName -ErrorAction Continue
 
-while ($sw.Elapsed -lt $drainTimeout) {
+while ($sw.Elapsed -lt $stopTimeout) {
     $s = Get-Service -Name $svcName -ErrorAction SilentlyContinue
     if (-not $s -or $s.Status -eq 'Stopped') { break }
     Start-Sleep -Seconds 2
@@ -50,10 +52,10 @@ $sw.Stop()
 
 $s = Get-Service -Name $svcName -ErrorAction SilentlyContinue
 if ($s -and $s.Status -ne 'Stopped') {
-    # The drain did not finish in time. Chocolatey will proceed into the file
+    # The service did not stop in time. Chocolatey will proceed into the file
     # swap whatever we do here, and swapping under a live process is the failure
     # this hook exists to prevent -- so kill it rather than leave it running.
-    Write-Warning "runny: $svcName did not stop within $($drainTimeout.TotalMinutes) minutes; terminating it so the upgrade does not swap files under a live process."
+    Write-Warning "runny: $svcName did not stop within $($stopTimeout.TotalMinutes) minutes; killing the process so Chocolatey can replace its files."
     Get-CimInstance Win32_Service -Filter "Name='$svcName'" |
         ForEach-Object { if ($_.ProcessId) { Stop-Process -Id $_.ProcessId -Force -ErrorAction Continue } }
     Start-Sleep -Seconds 3

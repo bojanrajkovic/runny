@@ -42,17 +42,24 @@ key.
    settings for an org-scoped runner, your account for a personal repo).
 2. Give it a name and any homepage URL. Uncheck **Webhook → Active** — runny
    polls, it receives nothing.
-3. Under **Permissions**, grant **Self-hosted runners: Read and write** (this is
-   the `administration: write` scope runny asserts on every minted token) and
-   nothing else.
+3. Under **Permissions**, grant the one permission that matches where you'll
+   register runners:
+   - **An organization** (`target.org`): under **Organization permissions**, grant
+     **Self-hosted runners: Read and write**.
+   - **A repository** (`target.owner` and `target.repo`): under **Repository
+     permissions**, grant **Administration: Read and write**. This permission also
+     lets the App change the repository's settings, so keep the App's private key
+     secret.
 4. Create the App, then **Generate a private key** and download the `.pem`.
 5. **Install** the App (left sidebar → Install App) on the org, or on the exact
    repositories you will target.
 
 Keep the **App ID** (shown on the App's settings page) and the downloaded
-`.pem`. You will reference both from the config in step 3. A pool whose token
-lacks `administration: write` fails loudly at `runnyd -doctor` — a permission
-upgrade queues per-installation approval, so grant it before you install.
+`.pem`. You'll reference both from the config in step 3.
+
+Grant the permission before you install the App, because the owner of each
+installation has to approve any permission that you add later. If the App lacks
+the permission, `runnyd -doctor` reports an error.
 
 ## 2. Install runny
 
@@ -66,9 +73,11 @@ brew install --cask bojanrajkovic/tap/runny-app
 
 Or drag `Runny.app` from the `.dmg` on the
 [Releases](https://github.com/bojanrajkovic/runny/releases) page into
-`/Applications`. (The cask auto-updates; a dragged `.dmg` shows an in-app "update
-available" banner instead.) You now have `Runny.app`; hold off on opening it
-until the config is in place.
+`/Applications`. Don't open `Runny.app` until you've written the config in step 3.
+
+The app shows a banner when a new version is available. If you installed the cask,
+upgrade with `brew upgrade --cask runny-app`. If you used the `.dmg`, download the
+new one and replace the app in `/Applications`.
 
 **Headless:**
 
@@ -103,13 +112,17 @@ pools:
       private_key_path: /Users/you/.runny/runner-app.pem
 ```
 
-`private_key_path` names where the `.pem` from step 1 lives **right now**
-(`app_id` is your App's ID) — set it to wherever you actually put the file.
-It's read verbatim (no `~` expansion), so it must be an absolute path.
-**Headless:** this is just the staging source; `install-daemon --config`
-copies the key into the system home and rewrites this path to point there —
-you don't hand-place it. **Desktop:** this IS the final path, so put the file
-there directly. Every key not shown takes a default; the ones worth knowing:
+`app_id` is your App's ID. `private_key_path` is the current location of the
+`.pem` file from step 1. The kind of path you can use depends on your
+installation:
+
+- **Headless:** use an absolute, `~/`, or relative path. `install-daemon --config`
+  copies the key into the system home and changes the path to point to the copy.
+- **Desktop:** put the file where you want to keep it, and use an absolute path.
+  The daemon reads the key from there.
+
+Every key that the example leaves out has a default. You're most likely to set
+these keys:
 
 - **`target`** — either `org: <name>` **or** `owner: <user>` + `repo: <name>`,
   never both. This is the registration scope.
@@ -141,8 +154,9 @@ The [`config.schema.json`](../tools/configschema/config.schema.json) referenced
 in the modeline gives you autocomplete and inline validation in any
 schema-aware editor. It checks the file's shape; the daemon's load-time
 validation and `runnyd -doctor` remain authoritative for the semantic rules a
-schema can't express. Deadlines, backoff, and retention all have sane defaults
-— see [docs/deploy.md](deploy.md) for the full surface.
+schema can't express. By default, runnyd ends a job after two hours. To change
+this or any other time limit, see
+[docs/deploy.md](deploy.md#time-limits-and-retention).
 
 ## 4. Start the daemon
 

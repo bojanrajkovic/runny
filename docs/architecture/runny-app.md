@@ -56,7 +56,7 @@ The app never asks for an administrator password, so it manages only the current
 | Task | App | `runnyctl` |
 | --- | --- | --- |
 | Show status and logs, send commands, reload | Yes | Yes |
-| Install, update, or remove the user's daemon | Yes | No |
+| Install, update, or remove the user's daemon | Yes | Yes (install and remove need `--user`) |
 | Install, update, or remove the system daemon | No | Yes |
 | Put `runnyctl` on the `PATH` | No | No (Homebrew does this) |
 

@@ -12,8 +12,8 @@ import (
 // --json is honored in any position (before or after the subcommand). Each
 // command's Run method is a thin adapter onto a ctl.* implementation — the RPC
 // and rendering logic lives there, unchanged. A dialing command's Run takes
-// (*ctl, context.Context), both bound in run(); the two privileged local
-// commands (install/uninstall) take neither and never dial.
+// (*ctl, context.Context), both bound in run(); the two local install commands
+// (install-daemon/uninstall-daemon) take neither and never dial.
 //
 // SLOT arguments accept the bare slot name (mac-1) or a full runner name as
 // shown by status and the GitHub runners page (<prefix>-mac-1-<cycle>).
@@ -35,8 +35,8 @@ type CLI struct {
 	Prune           PruneCmd           `cmd:"" help:"show (or reclaim) stale image bundles and runner tarballs"`
 	Operator        OperatorCmd        `cmd:"" help:"grant, revoke, or list operators"`
 	EditConfig      EditConfigCmd      `cmd:"" name:"edit-config" help:"edit the resolved home's config.yaml, validate it, then reload"`
-	InstallDaemon   InstallDaemonCmd   `cmd:"" name:"install-daemon" help:"install runnyd as an unprivileged system service (LaunchDaemon on macOS, SCM service on Windows; requires root/elevation)"`
-	UninstallDaemon UninstallDaemonCmd `cmd:"" name:"uninstall-daemon" help:"remove the system service AND its home (config, key, artifacts)"`
+	InstallDaemon   InstallDaemonCmd   `cmd:"" name:"install-daemon" help:"install runnyd as an unprivileged system service (LaunchDaemon on macOS, SCM service on Windows; requires root/elevation). With --user, install a macOS LaunchAgent for your account instead"`
+	UninstallDaemon UninstallDaemonCmd `cmd:"" name:"uninstall-daemon" help:"remove the system service AND its home (config, key, artifacts). With --user, remove only your LaunchAgent and keep ~/.runny"`
 	Image           ImageCmd           `cmd:"" help:"build tart-format OCI images"`
 }
 
@@ -187,15 +187,28 @@ type EditConfigCmd struct{}
 func (EditConfigCmd) Run(c *ctl, ctx context.Context) error { return c.editConfig(ctx) }
 
 type InstallDaemonCmd struct {
-	Operator string `help:"operator account the home directory's ACL grants (defaults to $SUDO_USER; required when run as root without sudo)"`
-	Config   string `help:"stage this config.yaml (and the keys its pools reference) into the home and validate before starting the daemon"`
+	Operator string `help:"operator account the home directory's ACL grants (defaults to $SUDO_USER; required when run as root without sudo)" xor:"operator"`
+	Config   string `help:"stage this config.yaml (and the keys its pools reference) into the home and validate before starting the daemon" xor:"config"`
+	User     bool   `help:"install a LaunchAgent that runs as you while you're logged in (macOS only; run without sudo)" xor:"operator,config"`
 }
 
-func (i *InstallDaemonCmd) Run() error { return installDaemon(i.Operator, i.Config) }
+func (i *InstallDaemonCmd) Run() error {
+	if i.User {
+		return installUserDaemon()
+	}
+	return installDaemon(i.Operator, i.Config)
+}
 
-type UninstallDaemonCmd struct{}
+type UninstallDaemonCmd struct {
+	User bool `help:"remove your LaunchAgent and keep ~/.runny (macOS only; run without sudo)"`
+}
 
-func (UninstallDaemonCmd) Run() error { return uninstallDaemon() }
+func (u *UninstallDaemonCmd) Run() error {
+	if u.User {
+		return uninstallUserDaemon()
+	}
+	return uninstallDaemon()
+}
 
 // ImageCmd is runnyctl's other command group (OperatorCmd above is the
 // first) — pack is the one verb today, but "build tart-format OCI images"

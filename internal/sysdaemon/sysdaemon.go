@@ -1,8 +1,12 @@
-// Package sysdaemon installs and removes runnyd as a non-root system
-// LaunchDaemon: a dedicated hidden service account, the system home with a dual
-// home ACL, the launchd plist, and `launchctl bootstrap system`. It
-// is the privileged-once install that lets runnyd RUN unprivileged as a service
-// account — strictly better than a root LaunchDaemon. The pure pieces here
+// Package sysdaemon installs and removes runnyd as a service. UserAgent installs
+// a LaunchAgent for the current user, without root. On Windows, New builds an
+// installer for a service control manager (SCM) service.
+//
+// On macOS, New builds an installer for a non-root system LaunchDaemon. That
+// installer creates a dedicated hidden service account, the system home with a
+// dual home ACL, and the launchd plist, then runs `launchctl bootstrap system`.
+// Only the install needs root. Afterward, runnyd runs unprivileged as the service
+// account, which is strictly better than a root LaunchDaemon. The pure pieces here
 // (plist, ACL specs, id allocation, path resolution) are testable without root;
 // install.go drives the privileged steps behind a command-runner seam.
 package sysdaemon
@@ -21,8 +25,9 @@ import (
 	"github.com/bojanrajkovic/runny/internal/opacl"
 )
 
-// Label is the launchd job label, shared with the app's per-user LaunchAgent
-// (they differ only by launchd DOMAIN — system/ vs gui/). It MUST stay in sync
+// Label is the launchd job label. The system LaunchDaemon, UserAgent's
+// LaunchAgent, and the app's LaunchAgent all use it. The LaunchDaemon is in the
+// system/ domain, and both LaunchAgents are in gui/. The label MUST stay in sync
 // with the app's bundled LaunchAgent plist and its DaemonOwnership.canonicalLabel
 // — Swift can't import this const.
 const Label = "com.coderinserepeat.runnyd"
@@ -75,25 +80,46 @@ func PlistPath() string {
 	return filepath.Join("/Library/LaunchDaemons", Label+".plist")
 }
 
-// launchDaemonPlist is the typed shape of the system LaunchDaemon plist.
+// launchdPlist is the typed shape of the LaunchDaemon and LaunchAgent plists.
 // Field order controls key order in the marshaled XML.
-type launchDaemonPlist struct {
+type launchdPlist struct {
 	Label string `plist:"Label"`
-	// Run as the dedicated non-root service account, not the installing root.
-	UserName         string   `plist:"UserName"`
+	// Plist sets this to the dedicated service account, so that the system daemon
+	// doesn't run as root. It's empty for an agent, which runs as its user.
+	UserName         string   `plist:"UserName,omitempty"`
 	ProgramArguments []string `plist:"ProgramArguments"`
 	RunAtLoad        bool     `plist:"RunAtLoad"`
 	// KeepAlive is load-bearing for wedge escalation and config reload: runnyd
 	// exits non-zero expecting a launchd cold start. Stop it with
-	// "launchctl bootout system/", never by killing it.
+	// "launchctl bootout", never by killing it.
 	KeepAlive         bool   `plist:"KeepAlive"`
 	ThrottleInterval  int    `plist:"ThrottleInterval"`
 	StandardOutPath   string `plist:"StandardOutPath"`
 	StandardErrorPath string `plist:"StandardErrorPath"`
-	// Standard, not the per-user agent's Interactive: a system daemon has no GUI
-	// session, and launchd-started daemons of any uid are auto-allowed local
-	// network (TN3179).
-	ProcessType string `plist:"ProcessType"`
+	ProcessType       string `plist:"ProcessType"`
+}
+
+// newLaunchdPlist returns a plist with the keys that the daemon and the agent
+// share. The caller sets ProcessType, and also UserName for the daemon.
+func newLaunchdPlist(runnydPath, logsDir string) launchdPlist {
+	return launchdPlist{
+		Label:             Label,
+		ProgramArguments:  []string{runnydPath},
+		RunAtLoad:         true,
+		KeepAlive:         true,
+		ThrottleInterval:  10,
+		StandardOutPath:   filepath.Join(logsDir, "launchd.out.log"),
+		StandardErrorPath: filepath.Join(logsDir, "launchd.err.log"),
+	}
+}
+
+func (p launchdPlist) marshal() string {
+	out, err := plist.Marshal(p, plist.XMLFormat)
+	if err != nil {
+		// Marshal of a well-typed struct with known-good types cannot fail.
+		panic(fmt.Sprintf("sysdaemon: plist.Marshal: %v", err))
+	}
+	return string(out)
 }
 
 // Plist renders the system LaunchDaemon. Unlike the per-user agent it carries a
@@ -104,24 +130,10 @@ type launchDaemonPlist struct {
 // TN3179). KeepAlive is load-bearing: wedge escalation and config reload both
 // exit non-zero expecting launchd to cold-start the daemon.
 func Plist(cfg Config) string {
-	logsDir := home.Dir(home.SystemHomeDir).LogsDir()
-	p := launchDaemonPlist{
-		Label:             Label,
-		UserName:          ServiceUser,
-		ProgramArguments:  []string{cfg.RunnydPath},
-		RunAtLoad:         true,
-		KeepAlive:         true,
-		ThrottleInterval:  10,
-		StandardOutPath:   filepath.Join(logsDir, "launchd.out.log"),
-		StandardErrorPath: filepath.Join(logsDir, "launchd.err.log"),
-		ProcessType:       "Standard",
-	}
-	out, err := plist.Marshal(p, plist.XMLFormat)
-	if err != nil {
-		// Marshal of a well-typed struct with known-good types cannot fail.
-		panic(fmt.Sprintf("sysdaemon: plist.Marshal: %v", err))
-	}
-	return string(out)
+	p := newLaunchdPlist(cfg.RunnydPath, home.Dir(home.SystemHomeDir).LogsDir())
+	p.UserName = ServiceUser
+	p.ProcessType = "Standard"
+	return p.marshal()
 }
 
 // serviceACE is the second, load-bearing inheriting ACE: it grants the service

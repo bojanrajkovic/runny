@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"runtime"
 
 	"github.com/bojanrajkovic/runny/internal/home"
@@ -111,14 +112,75 @@ func planStageFromFile(configPath, homeDir, operator string) (sysdaemon.StagePla
 	return plan, nil
 }
 
-// uninstallDaemon removes the system LaunchDaemon. It leaves the service account
-// and the home (config, key, artifacts) intact — see sysdaemon.Installer.Uninstall.
-// It takes no arguments; kong rejects any before this runs (see UninstallDaemonCmd).
+// uninstallDaemon removes the system service and deletes its home (config, key,
+// artifacts). On macOS it keeps the service account; see
+// sysdaemon.Installer.Uninstall.
 func uninstallDaemon() error {
 	if err := requireInstallPrivilege("uninstall-daemon"); err != nil {
 		return err
 	}
 	return sysdaemon.New(sysdaemon.Config{}).Uninstall(context.Background())
+}
+
+// installUserDaemon installs runnyd as a LaunchAgent for the current user.
+func installUserDaemon() error {
+	if err := requireUserInstall("install-daemon"); err != nil {
+		return err
+	}
+	if _, err := os.Stat(home.SystemHomeDir); err == nil {
+		return fmt.Errorf("%s exists, so runnyctl would connect to the system daemon instead of "+
+			"a per-user daemon. To remove the system daemon and delete that folder, including its config and "+
+			"private key, run `sudo runnyctl uninstall-daemon`. Then run this command again", home.SystemHomeDir)
+	}
+	dir, err := home.ResolveClient()
+	if err != nil {
+		return err
+	}
+	runnyd, err := resolveRunnyd()
+	if err != nil {
+		return err
+	}
+	agentsDir, err := launchAgentsDir()
+	if err != nil {
+		return err
+	}
+	agent := sysdaemon.NewUserAgent(agentsDir, os.Getuid())
+	if err := agent.Install(context.Background(), runnyd, dir); err != nil {
+		return err
+	}
+	fmt.Printf("\nrunnyd is installed and runs as you while you're logged in. Until you add a valid\n"+
+		"config, runnyd exits and launchd restarts it. To see the reason, read\n%s. Next:\n"+
+		"  1. copy your GitHub App private key into %s\n"+
+		"  2. write %s, and set private_key_path to the absolute path of the key\n"+
+		"  3. run: runnyctl doctor\n"+
+		"When the first guest starts, macOS asks once whether runnyd can find devices on your\n"+
+		"local network. Allow it, because runnyd connects to its guests over that network.\n",
+		filepath.Join(dir.LogsDir(), "launchd.err.log"), dir, dir.ConfigPath())
+	return nil
+}
+
+// uninstallUserDaemon removes the current user's LaunchAgent and keeps ~/.runny.
+func uninstallUserDaemon() error {
+	if err := requireUserInstall("uninstall-daemon"); err != nil {
+		return err
+	}
+	agentsDir, err := launchAgentsDir()
+	if err != nil {
+		return err
+	}
+	if err := sysdaemon.NewUserAgent(agentsDir, os.Getuid()).Uninstall(context.Background()); err != nil {
+		return err
+	}
+	fmt.Println("Kept ~/.runny, which contains your config, logs, and images.")
+	return nil
+}
+
+func launchAgentsDir() (string, error) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolving home dir: %w", err)
+	}
+	return filepath.Join(h, "Library", "LaunchAgents"), nil
 }
 
 // resolveRunnyd locates the runnyd sibling of the running runnyctl (via
@@ -170,9 +232,10 @@ func perUserAgentGuard(operator, guiTarget string, reg launchd.Result) (refuse e
 	switch reg {
 	case launchd.Registered:
 		return fmt.Errorf(
-			"a per-user runnyd LaunchAgent is registered for %s (%s) — installing the system daemon over it would "+
-				"strand the per-user daemon orphaned behind it. Withdraw it first (toggle the daemon off in the Runny "+
-				"app, or `launchctl bootout %s`), then re-run `sudo runnyctl install-daemon`",
+			"a per-user runnyd LaunchAgent is registered for %s (%s). After you install the system daemon, "+
+				"runnyctl can't connect to the per-user one. Remove the LaunchAgent first: run `runnyctl uninstall-daemon --user` as "+
+				"that user, turn the daemon off in the Runny app, or run `launchctl bootout %s`. Then re-run "+
+				"`sudo runnyctl install-daemon`",
 			operator, guiTarget, guiTarget,
 		), ""
 	case launchd.Indeterminate:

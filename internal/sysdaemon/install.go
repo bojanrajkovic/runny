@@ -115,7 +115,7 @@ func (i *Installer) writeOwned(ctx context.Context, path string, data []byte) er
 // never over a still-running KeepAlive daemon.
 func (i *Installer) Uninstall(ctx context.Context) error {
 	_, _ = i.run(ctx, "/bin/launchctl", "bootout", "system/"+Label)
-	switch loaded, err := i.jobLoaded(ctx); {
+	switch loaded, err := jobLoaded(ctx, i.run, "system/"+Label); {
 	case err != nil:
 		return fmt.Errorf("could not confirm %s was unloaded after bootout: %w", Label, err)
 	case loaded:
@@ -132,13 +132,11 @@ func (i *Installer) Uninstall(ctx context.Context) error {
 	return nil
 }
 
-// jobLoaded reports whether the system job is still registered with launchd,
-// via the same launchctl-print tri-state launchd.Classify uses for the
-// per-user-agent probe (launchd.go): Registered when loaded, NotRegistered on
-// the gone-after-bootout success case, Indeterminate — surfaced to the caller
-// rather than swallowed — for anything else (a timeout, a permission denial).
-func (i *Installer) jobLoaded(ctx context.Context) (bool, error) {
-	out, err := i.run(ctx, "/bin/launchctl", "print", "system/"+Label)
+// jobLoaded reports whether the launchd job at target is loaded. target is
+// `system/<label>` or `gui/<uid>/<label>`. If the launchctl result is
+// inconclusive, for example after a timeout, jobLoaded returns the launchctl error.
+func jobLoaded(ctx context.Context, run Runner, target string) (bool, error) {
+	out, err := run(ctx, "/bin/launchctl", "print", target)
 	switch launchd.Classify(out, err) {
 	case launchd.Registered:
 		return true, nil

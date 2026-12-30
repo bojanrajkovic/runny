@@ -75,7 +75,8 @@ func run() error {
 	// Local commands that never need a daemon branch before the client home +
 	// gRPC setup below (which a not-yet-installed daemon has nothing to
 	// answer): install-daemon/uninstall-daemon create/destroy the system
-	// daemon and run as root (sudo); image pack is a pure offline file
+	// daemon as root (sudo), or the caller's own LaunchAgent without root when
+	// run with --user; image pack is a pure offline file
 	// transform (VHDX/raw disk -> OCI Image Layout dir) that must work on a
 	// host that has never installed runnyd at all, e.g. a Packer build
 	// machine. kong.Command() renders positional args as <name>, so image

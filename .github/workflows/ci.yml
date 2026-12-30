@@ -224,7 +224,7 @@ jobs:
   # Deployable binaries build COLD — no Bazel or tool caches, exact-pinned
   # toolchain — so cache poisoning cannot reach an artifact. Every build is
   # stamped (ADR-0010): branch/PR builds carry the conventional-commit
-  # implied next version with a -beta.<sha> suffix; release builds (tag) the
+  # implied next version with a -beta.<count>.<sha> suffix; release builds (tag) the
   # clean version. Provenance is attested either way.
   artifact:
     name: cold artifact build
@@ -250,7 +250,7 @@ jobs:
         # additionally needs --embed_label so apple_bundle_version stamps
         # CFBundleShortVersionString/CFBundleVersion. Bundle version fields
         # are numeric-only, so the bundle carries the bare x.y.z; the full
-        # pre-release label (x.y.z-beta.<sha>) rides the artifact filename
+        # pre-release label (x.y.z-beta.<count>.<sha>) rides the artifact filename
         # and the Go binaries' stamps (ADR-0010 identifiability, within
         # Apple's constraint).
         run: |

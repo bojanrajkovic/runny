@@ -42,8 +42,10 @@ class Runny < Formula
       Choose one supported path:
 
         Headless / server host:
-            sudo runnyctl install-daemon
-            $EDITOR "/Library/Application Support/runny/config.yaml"
+            Write a config.yaml in any folder. From that folder, run:
+                sudo runnyctl install-daemon --config ./config.yaml
+            For an example config, see
+                https://github.com/bojanrajkovic/runny/blob/main/docs/onboarding.md
 
         Desktop / per-user:
             Open Runny.app, then Settings -> Daemon -> "Start runnyd at login"

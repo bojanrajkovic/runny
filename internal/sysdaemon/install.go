@@ -54,9 +54,9 @@ type Installer struct {
 
 // WithStage attaches a StagePlan (config + key files staged from an authored
 // --config): Install runs stage between ensureHome and bootstrap, and
-// bootstraps only once the staged config passes `runnyd -test-config`. A bare
-// install (no WithStage call) keeps today's behavior: crash-loop until an
-// operator hand-lands config.yaml.
+// bootstraps only once the staged config passes `runnyd -test-config`. Without
+// a WithStage call, the installed daemon crash-loops until an operator reruns
+// install-daemon with --config.
 func (i *Installer) WithStage(p StagePlan) *Installer {
 	i.plan = &p
 	return i

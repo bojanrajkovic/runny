@@ -59,17 +59,22 @@ func installDaemon(operatorFlag, configFlag string) error {
 			"— never hand-edit %s and restart.\n", dir.ConfigPath())
 		return nil
 	}
+	// install-system.sh runs runnyctl from a folder that isn't on PATH, so print
+	// os.Args[0] to give the user a command that works.
+	installCmd := "sudo " + os.Args[0]
 	runningAs, watchHint := sysdaemon.ServiceUser, fmt.Sprintf("watch %s/launchd.err.log", dir.LogsDir())
 	if runtime.GOOS == "windows" {
+		installCmd = os.Args[0]
 		runningAs = "the " + sysdaemon.WindowsServiceName + " service"
 		watchHint = fmt.Sprintf("check `sc.exe query %s` and watch %s\\service.err.log", sysdaemon.WindowsServiceName, dir.LogsDir())
 	}
 	fmt.Printf("\nrunnyd is installed and started as %s. Until a valid config is in place it\n"+
 		"crash-loops (expected — not a hang; %s). Next:\n"+
-		"  1. write %s (your account has write access via the ACL)\n"+
-		"  2. place the GitHub App key where its private_key_path points\n"+
-		"  3. runnyctl doctor   — the daemon comes up on its next restart\n",
-		runningAs, watchHint, dir.ConfigPath())
+		"  1. write a config.yaml in any folder, and set private_key_path to the path of your GitHub App key\n"+
+		"  2. from that folder, run: %s install-daemon --config ./config.yaml\n"+
+		"     (this copies the config and the key into place, checks them, and restarts the daemon)\n"+
+		"  3. run: runnyctl doctor\n",
+		runningAs, watchHint, installCmd)
 	return nil
 }
 

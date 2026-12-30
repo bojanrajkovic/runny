@@ -8,14 +8,14 @@ import (
 	"os"
 )
 
-// listen binds the control channel for a non-windows daemon: a unix domain
-// socket at path, restricted to owner-only (0600) so the socket's own mode is
-// the outer authorization tier and the operator entry the daemon stamps on the
-// socket after creating it is the second (see docs/security.md). The stale-socket remove handles a
-// previous run that exited without unlinking. systemDaemon is unused here —
-// both system and per-user sockets are 0600, the system daemon's operator
-// reach coming from that separate stamp, not the listen call (that split is
-// windows-only, where the pipe SD differs by daemon type).
+// listen creates the daemon's unix socket at path, on every platform except
+// Windows. It sets the socket's mode to 0600, so only the socket's owner can
+// connect. A system daemon later adds an access list entry that lets the
+// operator connect too (see ADR-0020).
+//
+// Before it binds, listen removes any socket that an earlier run left behind.
+// It ignores its second parameter, systemDaemon, because both kinds of daemon
+// use mode 0600. On Windows, the pipe's security descriptor depends on it.
 func listen(path string, _ bool) (net.Listener, error) {
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)

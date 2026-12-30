@@ -586,8 +586,8 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 	if deferToRespawnTarget && systemRespawnTargetPath() == "" {
 		detail := "in-place binary upgrade is not possible on this platform: a running executable cannot be replaced, " +
 			"so no newer binary can be staged at the path the service supervisor would respawn. " +
-			"Stop the service, upgrade the package, and start it again — on Windows `choco upgrade runny` does this for you " +
-			"(the package drains and stops runnyd first). See docs/deploy.md."
+			"Let the slots finish their jobs, then upgrade the package. On Windows, `choco upgrade runny` restarts " +
+			"the service, which ends any running job. See docs/deploy.md."
 		logger.Error("upgrade-daemon refused", "detail", detail)
 		return socket.ReloadResult{
 			FailedChecks: []socket.DoctorCheck{{Name: "upgrade-unsupported", OK: false, Detail: detail}},

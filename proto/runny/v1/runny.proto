@@ -29,10 +29,10 @@ service RunnyService {
   // Run every check against the on-disk config, then drain every slot to
   // stable idle (running jobs finish first) and exit, so that launchd starts
   // a new daemon with the new config. If a check fails, the daemon rejects
-  // the reload, returns the failed checks, and keeps running. A failed
+  // the reload, returns the failed checks, and doesn't start a drain. A failed
   // local-network check only adds a warning to the response. The daemon runs
-  // the checks even if it's already draining, because the next daemon loads
-  // the on-disk file whatever the result.
+  // the checks even if it's already draining, because rejecting a reload
+  // doesn't cancel that drain, and the next daemon loads the on-disk file.
   rpc Reload(ReloadRequest) returns (ReloadResponse);
   // Inject an operator public key into a slot's live guest. In LISTENING:
   // freeze the slot in DEBUG (runner verifiably killed, no jobs, no

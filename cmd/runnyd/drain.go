@@ -157,9 +157,11 @@ func (d *drainer) observe(st statemachine.Status) {
 //   - on every status change during a drain
 //   - after runReload accepts a config
 //   - every 30 seconds while a bad config stops the daemon from exiting
+//   - after tryExit, if a slot started a new cycle or another exit attempt arrived
 //
-// It returns quickly, because its sends don't block. A slot in JOB changes state
-// within max_job_duration, and that change calls recheck again.
+// It returns quickly, because Slot.Command doesn't block and tryExit runs on its own
+// goroutine. A slot in JOB changes state within max_job_duration, and that change
+// calls recheck again.
 func (d *drainer) recheck() {
 	d.mu.Lock()
 	reason := d.reason

@@ -41,7 +41,7 @@ func TestLocalNetworkCheck(t *testing.T) {
 		wantOK bool
 	}{
 		{"reachable passes", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_REACHABLE, true},
-		{"unconfirmed after a timeout passes", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN, true},
+		{"unknown passes", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN, true},
 		{"denied fails", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_DENIED, false},
 		{"self-daemonized fails", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_SELF_DAEMONIZED, false},
 	}

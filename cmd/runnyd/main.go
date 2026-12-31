@@ -413,9 +413,9 @@ func run(parent context.Context) error {
 	}
 
 	// SIGHUP requests the same reload as the Reload RPC. Closing the terminal of a
-	// foreground runnyd sends SIGHUP, so runnyd finishes its running jobs before it
-	// exits. SIGHUP has its own channel, because signal.NotifyContext would cancel
-	// ctx and end those jobs.
+	// foreground runnyd also sends SIGHUP. The reload drains the slots, so running
+	// jobs finish before runnyd exits. SIGHUP has its own channel, because
+	// signal.NotifyContext would cancel ctx and end those jobs.
 	go func() {
 		for range hup {
 			_ = requestReload(ctx, "SIGHUP", "")
@@ -479,8 +479,9 @@ var removeAll = os.RemoveAll
 //
 // runReload holds reloadMu, so only one reload runs at a time. Each reload reads the
 // file again. It checks the config even if the daemon is already draining, because
-// the next daemon loads the file whether or not the checks pass. After runReload
-// starts a drain, the drain continues even if the caller disconnects.
+// rejecting a reload doesn't cancel that drain, and the next daemon loads the file
+// on disk. After runReload starts a drain, the drain continues even if the caller
+// disconnects.
 func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, dir home.Dir, configPath, prefix string, d *drainer, slots []*statemachine.Slot, source, reason string) socket.ReloadResult {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
@@ -1018,8 +1019,7 @@ func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*gi
 
 		checks = append(checks, checkRunnerNamespace(prefix, cfg), checkMacOSGuestCap(cfg))
 
-		// Only macOS has the Local Network permission. The probe can confirm it only
-		// after a guest boots, so the check passes as unconfirmed before that.
+		// Only macOS has the Local Network permission.
 		if runtime.GOOS == "darwin" {
 			checks = append(checks, localNetworkCheck(probeLocalNetwork()))
 		}

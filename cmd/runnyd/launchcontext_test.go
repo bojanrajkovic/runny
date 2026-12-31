@@ -34,9 +34,6 @@ func TestClassifyLaunchContext(t *testing.T) {
 	}
 }
 
-// The probe reports SELF_DAEMONIZED before any guest boots, and the detail names
-// the cause. If it reported DENIED, runnyctl would tell the operator to grant Local
-// Network access, which doesn't help a self-daemonized runnyd.
 func TestProbeLocalNetworkSelfDaemonizedWhenOrphaned(t *testing.T) {
 	defer func(orig func() launchContext) { launchContextNow = orig }(launchContextNow)
 	launchContextNow = func() launchContext { return launchOrphaned }

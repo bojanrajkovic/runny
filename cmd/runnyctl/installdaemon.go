@@ -250,7 +250,7 @@ func perUserAgentGuard(operator, guiTarget string, reg launchd.Result) (refuse e
 		), ""
 	case launchd.Indeterminate:
 		return nil, fmt.Sprintf(
-			"launchctl couldn't tell whether %s has a per-user runnyd LaunchAgent. To check, run `launchctl print %s` "+
+			"runnyctl couldn't tell whether %s has a per-user runnyd LaunchAgent. To check, run `launchctl print %s` "+
 				"as that user. If the agent is registered, run `runnyctl uninstall-daemon --user` as that user",
 			operator, guiTarget,
 		)

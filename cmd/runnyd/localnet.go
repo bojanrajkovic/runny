@@ -34,10 +34,10 @@ func vmnetInterfaceUp() bool {
 	return false
 }
 
-// probeLocalNetwork finds out whether macOS lets this process reach the guest
-// network. The detail explains the grant to a person. The local-network doctor
-// check and the published status both use this probe. Only macOS has this
-// permission, so callers check runtime.GOOS first.
+// probeLocalNetwork finds out whether this process has the macOS Local Network
+// permission, which it needs to reach the guest network. The local-network doctor
+// check shows the detail, and the published status includes only the grant. Only
+// macOS has this permission, so callers check runtime.GOOS first.
 //
 // macOS has no API that reports a process's own permission, so the probe dials the
 // gateway of the guest network. That network's interface exists only after a guest
@@ -46,7 +46,7 @@ func vmnetInterfaceUp() bool {
 // macOS always denies access to a self-daemonized process, so the probe reports
 // SELF_DAEMONIZED without dialing. A dial would report DENIED, and runnyctl would
 // then tell the operator to grant the permission, which doesn't help. The operator
-// has to start runnyd another way.
+// has to start runnyd through launchd or in the foreground.
 func probeLocalNetwork() (grant runnyv1.LocalNetworkGrant, detail string) {
 	if launchContextNow() == launchOrphaned {
 		return runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_SELF_DAEMONIZED, orphanedDenyDetail
@@ -65,8 +65,8 @@ func probeLocalNetwork() (grant runnyv1.LocalNetworkGrant, detail string) {
 // classifyGatewayDial turns the result of dialing the guest network's gateway into
 // a grant and a detail. A refused connection means that the gateway answered, so
 // the network is reachable. When macOS denies access, the dial fails with a routing
-// error. A timeout proves neither, because the gateway can be slow to answer while
-// a guest boots.
+// error. After a timeout, the grant is UNKNOWN, because the gateway can be slow to
+// answer while a guest boots.
 func classifyGatewayDial(err error) (grant runnyv1.LocalNetworkGrant, detail string) {
 	switch {
 	case err == nil, errors.Is(err, syscall.ECONNREFUSED):
@@ -82,8 +82,8 @@ func classifyGatewayDial(err error) (grant runnyv1.LocalNetworkGrant, detail str
 }
 
 // localNetworkCheck builds the local-network doctor check from the result of
-// probeLocalNetwork. UNKNOWN passes, because the probe found no sign that macOS
-// denies access.
+// probeLocalNetwork. UNKNOWN passes, because otherwise the check would fail on every
+// daemon that hasn't booted a guest yet.
 func localNetworkCheck(grant runnyv1.LocalNetworkGrant, detail string) socket.DoctorCheck {
 	ok := grant == runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_REACHABLE ||
 		grant == runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN

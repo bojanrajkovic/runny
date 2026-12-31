@@ -112,7 +112,6 @@ func TestSplitPreflightChecks(t *testing.T) {
 		{Name: "disk-headroom", OK: false, Detail: "12GB free; <30GB risks mid-job disk exhaustion"},
 		{Name: "runner-perm:org:example", OK: false, Detail: "401"},
 	})
-	// A failed local-network check only warns, because no config change can fix it.
 	if len(warnings) != 1 || warnings[0].Name != "local-network" {
 		t.Errorf("warnings = %+v, want only local-network", warnings)
 	}

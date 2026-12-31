@@ -133,7 +133,7 @@ func run(parent context.Context) error {
 		defer lock.Close()
 	}
 
-	// Claim SIGHUP before the startup gauntlet, so its default
+	// Claim SIGHUP before the startup checks, so its default
 	// terminate-the-process disposition can never hard-kill runnyd mid-startup
 	// — a scripted double-reload (`launchctl kill SIGHUP` twice), or a
 	// foreground runnyd's terminal closing. The consuming goroutine starts
@@ -169,14 +169,11 @@ func run(parent context.Context) error {
 	logger.Info("runnyd starting", "version", version, "home", dir.String(),
 		"config_sha256", startupSHA)
 
-	// Sweep the vms dir BEFORE validation: teardown deliberately retains a
-	// wedged guest's clone, and its divergence can tip
-	// disk-headroom under the threshold — validating first would crash-loop
-	// every respawn on a leak only this sweep can free. The sweep depends on
-	// nothing (not prefix, not clients, not network) and runs only on the
-	// real-startup path, under the instance lock — never in -doctor mode,
-	// which is read-only and runs alongside a live daemon whose clones must
-	// not be deleted.
+	// Delete the guest files that the last process left behind. Teardown keeps
+	// the disk of a guest that won't stop, so only this cleanup can free that
+	// space. It runs under the instance lock. -doctor skips it, because -doctor
+	// is read-only and can run beside a live daemon that's using its guests'
+	// files.
 	if !*checkOnly {
 		// ReapOrphans runs BEFORE the sweep, not after: on a backend with an
 		// orphan class (windows' bare HCS compute systems — see
@@ -234,25 +231,34 @@ func run(parent context.Context) error {
 		logger.Error(orphanedDenyDetail)
 	}
 
-	// Startup validation: fail loudly now, not silently later.
-	if failed := failedChecks(doctor(ctx)); len(failed) > 0 {
+	// This install's runner-name namespace: <slug(hostname)>-<rand8>, derived
+	// and persisted (not configured) so it can't be mistyped and stays stable
+	// across restarts — localConfigChecks and the registration sweep below
+	// depend on it.
+	prefix, err := dir.InstancePrefix()
+	if err != nil {
+		return err
+	}
+	logger.Info("runner namespace", "prefix", prefix)
+
+	// Startup fails only on problems that a retry can't fix. If it failed on a
+	// GitHub outage, a registry outage, or a full disk, launchd would restart the
+	// daemon in a loop, and runnyctl couldn't report the cause because the socket
+	// would never open. Instead, the daemon starts, and the affected slots report
+	// the failure and retry.
+	var failed []socket.DoctorCheck
+	for _, c := range hostChecks() {
+		if !c.OK {
+			failed = append(failed, c)
+		}
+	}
+	failed = append(failed, localConfigChecks(cfg, prefix)...)
+	if len(failed) > 0 {
 		for _, c := range failed {
 			logger.Error("startup check failed", "check", c.Name, "detail", c.Detail)
 		}
 		return fmt.Errorf("%d startup check(s) failed (run runnyd -doctor for detail)", len(failed))
 	}
-
-	// This install's runner-name namespace: <slug(hostname)>-<rand8>, derived
-	// and persisted (not configured) so it can't be mistyped and stays stable
-	// across restarts — the sweep below depends on it.
-	prefix, err := dir.InstancePrefix()
-	if err != nil {
-		return err
-	}
-	if err := home.ValidateRunnerNames(prefix, cfg.Pools); err != nil {
-		return err
-	}
-	logger.Info("runner namespace", "prefix", prefix)
 
 	// Off by default: cfg.Observability.OTLP.Endpoint == "" installs nothing
 	// and otlpShutdown is a no-op, so an unconfigured daemon runs identically
@@ -282,9 +288,8 @@ func run(parent context.Context) error {
 		events = func(e obs.Event) { traces(e); metrics(e) }
 	}
 
-	// Registration sweep: cold start owns the world. Offline
-	// registrations carrying our prefix, on every target. (The vms-dir sweep
-	// already ran, before validation.)
+	// Delete the offline runner registrations that have our prefix, on every
+	// target.
 	for _, c := range distinctClients {
 		sweepRegistrations(ctx, logger, c, prefix)
 	}
@@ -434,7 +439,7 @@ func run(parent context.Context) error {
 	}
 
 	// SIGHUP maps to the same validated reload path; the channel was claimed
-	// before the startup gauntlet (above) so the default process-terminate
+	// before the startup checks (above) so the default process-terminate
 	// disposition is already disarmed — a SIGHUP, or a foreground runnyd's
 	// terminal closing, drains gracefully instead of hard-killing mid-job.
 	// The channel is dedicated and never joins signal.NotifyContext, which
@@ -773,10 +778,9 @@ func (e *poolClientError) Unwrap() error { return e.Err }
 
 // buildClients constructs one GitHub client per distinct (App, target):
 // pools targeting different orgs or repos usually carry different Apps,
-// so credentials are per-pool. Used by startup and by the
-// reload preflight — client construction runs BEFORE the doctor suite at
-// startup, so the preflight must replay it too (a deleted private key
-// would pass a parse-only preflight and crash-loop the respawn).
+// so credentials are per-pool. It reads and parses each App's private key. If a
+// key is missing or invalid, startup fails. preflightReload and localConfigChecks
+// also call it, so they report a missing key before the daemon restarts.
 func buildClients(cfg *home.Config) (map[ghKey]*github.Client, []*github.Client, error) {
 	clients := map[ghKey]*github.Client{}
 	var distinct []*github.Client
@@ -799,13 +803,11 @@ func buildClients(cfg *home.Config) (map[ghKey]*github.Client, []*github.Client,
 	return clients, distinct, nil
 }
 
-// preflightReload runs the full startup gauntlet against the on-disk
-// config — config-parse (LoadConfig: strict parse + defaults + validate),
-// github-client:<pool> (client construction), then the whole doctor suite
-// against the candidate config and clients — so a reload can only be
-// accepted when the respawn's own startup validation would pass on the
-// same inputs. Each network check self-bounds (checkBudget) regardless of
-// ctx; no SSH or guest calls exist on this path.
+// preflightReload runs every check against the config on disk: it parses the file,
+// builds the GitHub clients, then runs the full list from makeDoctor. Startup
+// runs fewer checks. A reload also reports GitHub, registry, and disk problems,
+// because an operator is waiting for the answer and the old config still works.
+// Each network check has its own time limit (checkBudget).
 func preflightReload(ctx context.Context, dir home.Dir, configPath string) (sha string, failed, warnings []socket.DoctorCheck) {
 	// One read: the SHA describes exactly the bytes validated below, so the
 	// accepted hash provably names the file version this preflight vetted.
@@ -826,21 +828,17 @@ func preflightReload(ctx context.Context, dir home.Dir, configPath string) (sha 
 	return sha, failed, warnings
 }
 
-// splitPreflightChecks post-filters the gauntlet's results into the reload
-// verdict, adjusting for the preflight running in a different environment
-// (guests up) than the respawn (cold):
+// splitPreflightChecks sorts the failed checks into those that reject the reload
+// and those that only warn. A failure rejects the reload with its detail
+// unchanged, except for these checks:
 //
-//   - local-network only asserts when a vmnet interface is up — true at
-//     reload time, false at the respawn's cold start, where it reports
-//     informational green. A flake here must not refuse a reload over a
-//     check the respawn cannot fail and no config edit can affect; it
-//     becomes a warning.
-//   - disk-headroom stays a refusal (fail-safe), but at preflight it counts
-//     live clones' divergence that the drain + respawn sweep will free, so
-//     the detail says why the number may differ.
-//   - competing-registration is orthogonal to whether the new config is valid:
-//     a leftover per-user agent must not refuse a reload, so it becomes a
-//     warning (like local-network).
+//   - local-network only warns, because no config change can fix it.
+//   - competing-registration only warns, because a leftover per-user agent doesn't
+//     affect whether the new config is valid.
+//   - disk-headroom rejects the reload with a longer detail. The daemon
+//     measures the disk while guests are running, and the restart deletes those
+//     guests' disks. The longer detail tells the operator that those disks use
+//     some of the space.
 func splitPreflightChecks(checks []socket.DoctorCheck) (failed, warnings []socket.DoctorCheck) {
 	for _, c := range checks {
 		if c.OK {
@@ -850,7 +848,7 @@ func splitPreflightChecks(checks []socket.DoctorCheck) (failed, warnings []socke
 		case "local-network", "competing-registration":
 			warnings = append(warnings, c)
 		case "disk-headroom":
-			c.Detail += " (measured with guests running; the respawn sweeps clones before re-checking — free space or retry)"
+			c.Detail += " (the disks of running guests use some of the space, and the restart deletes those disks)"
 			failed = append(failed, c)
 		default:
 			failed = append(failed, c)
@@ -859,40 +857,8 @@ func splitPreflightChecks(checks []socket.DoctorCheck) (failed, warnings []socke
 	return failed, warnings
 }
 
-// failedChecks filters to the failures that should block daemon startup. Four
-// checks are excluded as informational-at-startup:
-//   - competing-registration: a leftover per-user agent (or an inconclusive
-//     launchctl probe) is a latent conflict, not a reason to refuse boot — the
-//     single-instance flock handles the actual runtime contention, and refusing
-//     to start would be strictly worse (no daemon at all). It stays loud via
-//     `runnyctl doctor`.
-//   - config-drift: the file on disk differs from the running config; the
-//     respawn re-reads the file AFTER the vms-sweep window, so a concurrent
-//     re-template (Ansible) must not crash-loop startup on a check that does not
-//     affect whether THIS config runs.
-//   - local-network: at cold start no vmnet interface is up, so it is green
-//     anyway; its one red-at-startup case — a self-daemonized runnyd macOS will
-//     deny — is surfaced loudly (an Error log + a red `runnyctl doctor`/status)
-//     but must not refuse boot, since foreground and launchd starts are fine and
-//     even a denied daemon should run and report the cause rather than crash-loop.
-//
-// All stay visible via `runnyctl doctor`, just not as a startup gate.
-func failedChecks(checks []socket.DoctorCheck) []socket.DoctorCheck {
-	var out []socket.DoctorCheck
-	for _, c := range checks {
-		if !c.OK && c.Name != "config-drift" && c.Name != "local-network" &&
-			c.Name != "competing-registration" {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// checkMacOSGuestCap and checkRunnerNamespace are the pure-local, deterministic
-// startup checks the exit gate re-runs against a mid-drain-edited config (the
-// respawn hard-fails on them, so a parse-only gate would let an edit that
-// overflows the guest cap or the runner-name length crash-loop the socketless
-// respawn). Shared with makeDoctor so the gate and startup agree by construction.
+// checkMacOSGuestCap checks that the config asks for no more macOS guests than
+// Virtualization.framework can run at once.
 func checkMacOSGuestCap(cfg *home.Config) socket.DoctorCheck {
 	darwinCount := 0
 	for _, p := range cfg.Pools {
@@ -912,17 +878,18 @@ func checkMacOSGuestCap(cfg *home.Config) socket.DoctorCheck {
 	)}
 }
 
-// readOnlyHome selects the accessor: false is the daemon's own home, where
-// deriving the prefix PERSISTS it — deliberate, since that write is also the
-// proof instance-id is writable, a startup requirement a doctor pass must not
-// paper over. True is `-doctor -config <other home>`, where persisting it would
-// plant an instance-id owned by the invoker (root, under sudo) in a home whose
-// daemon runs as someone else, and InstancePrefix surfaces the resulting read
-// failure as an error instead of regenerating — so a read-only diagnostic would
-// leave the deployment failing this very check at every subsequent startup.
-// The read-only branch falls back to WorstCasePrefix exactly as the
-// config-compat gate does: it can over-refuse a borderline config, never
-// green-light one the deployment's real prefix would reject.
+// checkRunnerNamespace checks the length of the runner names that this install
+// would use.
+//
+// If readOnlyHome is false, dir is the daemon's own home, and the check calls
+// InstancePrefix, which generates and saves a prefix if the home doesn't have a
+// saved one. If readOnlyHome is true, a person ran `runnyd -doctor`, possibly with
+// sudo and on another account's home. If the check saved a prefix file, that person
+// would own it, and a daemon that can't read the file can't start. So the check only
+// reads the prefix. If the home doesn't have a saved prefix, the check uses
+// WorstCasePrefix, as -test-config does. The check can then reject a config whose
+// names are close to the limit, but a config that passes with WorstCasePrefix also
+// passes with the real prefix.
 func checkRunnerNamespace(dir home.Dir, cfg *home.Config, readOnlyHome bool) socket.DoctorCheck {
 	fail := func(detail string) socket.DoctorCheck {
 		return socket.DoctorCheck{Name: "runner-namespace", OK: false, Detail: detail}
@@ -951,7 +918,7 @@ func checkRunnerNamespace(dir home.Dir, cfg *home.Config, readOnlyHome bool) soc
 			case os.IsNotExist(err):
 				note = " (no instance id persisted; validated against the worst-case prefix)"
 			default:
-				return fail(fmt.Sprintf("%s exists but cannot be read (%v) — the daemon will fail this same check at startup until it is readable by the account runnyd runs as",
+				return fail(fmt.Sprintf("%s exists but cannot be read (%v) — the daemon can't start until the account that runs runnyd has permission to read the file",
 					dir.InstanceIDPath(), err))
 			}
 			prefix = home.WorstCasePrefix()
@@ -968,24 +935,23 @@ func checkRunnerNamespace(dir home.Dir, cfg *home.Config, readOnlyHome bool) soc
 	return socket.DoctorCheck{Name: "runner-namespace", OK: true, Detail: prefix + note}
 }
 
-// localConfigChecks runs the local, deterministic checks the respawn HARD-FAILS
-// on at cold start and returns the failing ones: GitHub client construction
-// (private-key read + PEM/RSA parse — local, no network), the macOS guest cap,
-// the runner-name namespace, and per-pool image-ref parse. It is the single
-// definition of "would the new binary survive its own local startup
-// validation", consumed by the -test-config gate (testConfigVerdict) and the
-// exit gate, so a check the respawn enforces can never be silently dropped from
-// the gate again — the class of bug that once let a missing private key through.
-// Network checks are deliberately excluded: upgrade-readiness is config-schema
-// compatibility, not live GitHub/registry/disk health, and coupling them would
-// let a transient blip refuse a valid upgrade. prefix is injected so the caller
-// picks namespace resolution — the daemon's persisted prefix, or the gate's
-// conservative worst-case.
+// localConfigChecks returns the config checks that fail. It checks only what a
+// retry can't fix:
+//
+//   - the GitHub App's private key
+//   - the macOS guest cap
+//   - the length of the runner names
+//   - the syntax of the image names
+//
+// Startup, -test-config, and exitConfigVerdict all call it, so they apply the same
+// checks. It uses only local information. A GitHub outage, a registry outage, or a
+// full disk can clear up without a config change, so the affected slots report
+// those failures instead.
+//
+// The daemon passes its saved runner name prefix as prefix. -test-config passes the
+// longest possible prefix if it can't read the saved one.
 func localConfigChecks(cfg *home.Config, prefix string) []socket.DoctorCheck {
 	var failed []socket.DoctorCheck
-	// github.New reads + parses the private key with no network; startup's
-	// buildClients hard-fails on it, so the gate must mirror it (same reasoning as
-	// the image-ref parse below) or it green-lights a respawn that crash-loops.
 	if _, _, err := buildClients(cfg); err != nil {
 		name := "github-client"
 		var pe *poolClientError
@@ -1026,57 +992,64 @@ func runDoctor(doctor func(context.Context) []socket.DoctorCheck) error {
 
 // checkBudget bounds each network-touching doctor check individually, no
 // matter what context the caller supplies: the Doctor RPC must not rely on
-// runnyctl for a bound, and the startup pass runs under the un-deadlined
-// signal context — a silent registry must not hang the daemon before the
-// socket even exists. Per-check rather than per-suite so one slow target
-// cannot starve the remaining checks into false failures.
+// runnyctl for a bound, and a reload from SIGHUP runs under the daemon's signal
+// context, which has no deadline. Each check has its own limit, so one slow
+// target can't use up the time for the remaining checks.
 const checkBudget = 30 * time.Second
 
-// makeDoctor builds the validation suite used at startup and by the Doctor
-// RPC: every predecessor failure mode that was checkable but unchecked.
 // ghKey dedups github clients: one per distinct (App, registration target).
 type ghKey struct {
 	appID  int64
 	target home.TargetConfig
 }
 
-// readOnlyHome is threaded down to checkRunnerNamespace, the one check that
-// writes: see its doc comment. True for every -doctor run; the startup pass and
-// the reload preflight, which are the daemon acting on its own home, pass
-// false.
+// hostChecks reports whether this host can run guests. Startup fails if one of
+// these checks fails, because a retry can't change the result.
+func hostChecks() []socket.DoctorCheck {
+	var checks []socket.DoctorCheck
+	add := func(name string, ok bool, detail string) {
+		checks = append(checks, socket.DoctorCheck{Name: name, OK: ok, Detail: detail})
+	}
+
+	switch {
+	case runtime.GOOS == "darwin" && runtime.GOARCH == "arm64":
+		add("platform", true, "darwin/arm64")
+	case runtime.GOOS == "windows":
+		// Hyper-V doesn't cross-emulate architectures either (hcs_windows.go's
+		// own Boot gate), so any windows/GOARCH this binary actually runs as
+		// is the one it can boot guests for — not hardcoded to amd64.
+		add("platform", true, fmt.Sprintf("windows/%s", runtime.GOARCH))
+	default:
+		add("platform", false, fmt.Sprintf("%s/%s — VMs require darwin/arm64 or windows", runtime.GOOS, runtime.GOARCH))
+	}
+	// The bare GOOS/GOARCH check above can't see HCSManager.Boot's real
+	// preconditions (osversion/hcn are windows-only packages, unreachable
+	// from this portable file) — vmPreflight is the platform hook that
+	// can, mirroring darwin's own separate "local-network" probe in makeDoctor.
+	if runtime.GOOS == "windows" {
+		ok, detail := vmPreflight()
+		add("hyperv-preflight", ok, detail)
+	}
+	return checks
+}
+
+// makeDoctor builds the full list of checks, for `runnyd -doctor`, the Doctor
+// RPC, and a reload. Startup runs only hostChecks and localConfigChecks.
+//
+// makeDoctor passes readOnlyHome to checkRunnerNamespace, the one check that can
+// write to the home. A -doctor run passes true. The daemon passes false, because
+// it checks its own home.
 func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*github.Client, readOnlyHome bool) func(context.Context) []socket.DoctorCheck {
 	return func(ctx context.Context) []socket.DoctorCheck {
-		var checks []socket.DoctorCheck
+		checks := hostChecks()
 		add := func(name string, ok bool, detail string) {
 			checks = append(checks, socket.DoctorCheck{Name: name, OK: ok, Detail: detail})
 		}
 
-		switch {
-		case runtime.GOOS == "darwin" && runtime.GOARCH == "arm64":
-			add("platform", true, "darwin/arm64")
-		case runtime.GOOS == "windows":
-			// Hyper-V doesn't cross-emulate architectures either (hcs_windows.go's
-			// own Boot gate), so any windows/GOARCH this binary actually runs as
-			// is the one it can boot guests for — not hardcoded to amd64.
-			add("platform", true, fmt.Sprintf("windows/%s", runtime.GOARCH))
-		default:
-			add("platform", false, fmt.Sprintf("%s/%s — VMs require darwin/arm64 or windows", runtime.GOOS, runtime.GOARCH))
-		}
-		// The bare GOOS/GOARCH check above can't see HCSManager.Boot's real
-		// preconditions (osversion/hcn are windows-only packages, unreachable
-		// from this portable file) — vmPreflight is the platform hook that
-		// can, mirroring darwin's own separate "local-network" probe below.
-		if runtime.GOOS == "windows" {
-			ok, detail := vmPreflight()
-			add("hyperv-preflight", ok, detail)
-		}
-
-		// Config drift: behavior comes from the config loaded at startup
-		// (cfg), not the file on disk. Post-defaulting struct equality —
-		// comment/reorder edits don't false-positive. Trivially green at
-		// startup (the file was just loaded), so it can never block daemon
-		// entry; under reload validation cfg IS the on-disk candidate, so
-		// drift can never block the reload it recommends.
+		// The daemon uses the config that it loaded at startup (cfg), not the file
+		// on disk. The comparison uses the parsed configs, so an edit to a comment
+		// or to the order of the keys isn't drift. During a reload, cfg is the file
+		// on disk, so drift can't block the reload that this check recommends.
 		if onDisk, err := home.LoadConfig(configPath); err != nil {
 			add("config-drift", false, err.Error())
 		} else if !reflect.DeepEqual(onDisk, cfg) {
@@ -1085,15 +1058,9 @@ func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*gi
 			add("config-drift", true, "config.yaml matches the running config")
 		}
 
-		// Runner namespace: derives the instance prefix — persisting it on the
-		// daemon's own home, which is also the proof instance-id is writable,
-		// but never on a home being diagnosed read-only (see
-		// checkRunnerNamespace) — and validates the assembled runner names
-		// against GitHub's length cap, which would otherwise surface as a
-		// permanent non-retryable 422 loop at MINT_JIT.
-		// The Virtualization.framework concurrent-guest cap applies to macOS
-		// guests only; linux pools are bounded by memory, not licensing. Both
-		// are shared with the exit gate (pure-local, deterministic).
+		// checkRunnerNamespace compares the runner names with GitHub's length
+		// limit. GitHub rejects a longer name with a 422 every time, so the slot
+		// would fail at MINT_JIT forever.
 		checks = append(checks, checkRunnerNamespace(dir, cfg, readOnlyHome), checkMacOSGuestCap(cfg))
 
 		// Local Network (TCC): a self-daemonized / reparented runnyd (one launchd

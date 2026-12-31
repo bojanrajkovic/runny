@@ -377,7 +377,7 @@ func TestListAndDeleteRunnersEmitHTTPEvents(t *testing.T) {
 	}
 }
 
-// An unscoped context — startup doctor checks, the cold-start sweep — still
+// An unscoped context — doctor checks, the cold-start sweep — still
 // works end to end through the real client and transport. (That nothing is
 // emitted without a scope is the transport's own contract, tested in
 // internal/obs.)

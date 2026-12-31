@@ -26,7 +26,7 @@ import (
 // the equivalent window kills the process outright via the OS's default
 // disposition instead — neither is the graceful path; this one just fails
 // differently. Not fixed here: doing so would mean threading a context
-// through run's whole startup gauntlet, well beyond wrapping its entry path.
+// through run's whole startup sequence, well beyond wrapping its entry path.
 func runEntry() error {
 	isService, err := svc.IsWindowsService()
 	if err != nil {

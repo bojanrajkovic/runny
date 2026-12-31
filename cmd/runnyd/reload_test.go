@@ -89,50 +89,6 @@ func TestLoadConfigSHAStableAndHex(t *testing.T) {
 	}
 }
 
-// config-drift is informational and must never block daemon startup: the
-// respawn re-reads the file after the vms-sweep window, so a concurrent
-// re-template would otherwise crash-loop on a check that does not affect
-// whether THIS config runs.
-func TestFailedChecksExcludesConfigDrift(t *testing.T) {
-	got := failedChecks([]socket.DoctorCheck{
-		{Name: "config-drift", OK: false, Detail: "differs from the running config"},
-		{Name: "macos-guest-cap", OK: false, Detail: "over cap"},
-		{Name: "platform", OK: true},
-	})
-	if len(got) != 1 || got[0].Name != "macos-guest-cap" {
-		t.Errorf("failedChecks = %+v, want only macos-guest-cap (config-drift excluded)", got)
-	}
-}
-
-// local-network is excluded from the startup gate too: a self-daemonized runnyd
-// fails it, but must keep running and surface the cause (loud log + red
-// doctor/status) rather than refuse to boot — foreground and launchd starts are
-// fine, and a denied daemon should report the cause, not crash-loop.
-func TestFailedChecksExcludesLocalNetwork(t *testing.T) {
-	got := failedChecks([]socket.DoctorCheck{
-		{Name: "local-network", OK: false, Detail: orphanedDenyDetail},
-		{Name: "macos-guest-cap", OK: false, Detail: "over cap"},
-	})
-	if len(got) != 1 || got[0].Name != "macos-guest-cap" {
-		t.Errorf("failedChecks = %+v, want only macos-guest-cap (local-network excluded)", got)
-	}
-}
-
-// competing-registration is excluded from the startup gate: a leftover per-user
-// agent (or an inconclusive launchctl probe) must not refuse boot — the daemon
-// surfaces it loudly via doctor and the single-instance flock handles the actual
-// runtime conflict. Refusing to start would be strictly worse: no daemon at all,
-// over a latent condition that only matters once the operator logs into a GUI.
-func TestFailedChecksExcludesCompetingRegistration(t *testing.T) {
-	got := failedChecks([]socket.DoctorCheck{
-		{Name: "competing-registration", OK: false, Detail: "a per-user runnyd agent is registered"},
-		{Name: "macos-guest-cap", OK: false, Detail: "over cap"},
-	})
-	if len(got) != 1 || got[0].Name != "macos-guest-cap" {
-		t.Errorf("failedChecks = %+v, want only macos-guest-cap (competing-registration excluded)", got)
-	}
-}
-
 // The exit gate re-runs this local check, so a mid-drain edit that overflows
 // the darwin guest cap holds the drain instead of crash-looping the respawn.
 func TestCheckMacOSGuestCap(t *testing.T) {
@@ -149,11 +105,6 @@ func TestCheckMacOSGuestCap(t *testing.T) {
 	}
 }
 
-// The preflight post-filter: a failing local-network
-// becomes a warning (the respawn's cold start cannot fail it and no config
-// edit affects it); a failing disk-headroom keeps its refusal slot with the
-// measured-with-guests-running annotation; everything else refuses as-is;
-// passing checks vanish.
 func TestSplitPreflightChecks(t *testing.T) {
 	failed, warnings := splitPreflightChecks([]socket.DoctorCheck{
 		{Name: "platform", OK: true, Detail: "darwin/arm64"},
@@ -179,7 +130,7 @@ func TestSplitPreflightChecks(t *testing.T) {
 		byName[c.Name] = c
 	}
 	dh, ok := byName["disk-headroom"]
-	if !ok || !strings.Contains(dh.Detail, "the respawn sweeps clones before re-checking") {
+	if !ok || !strings.Contains(dh.Detail, "the disks of running guests") {
 		t.Errorf("disk-headroom refusal lost its environment annotation: %+v", dh)
 	}
 	if !strings.HasPrefix(dh.Detail, "12GB free") {

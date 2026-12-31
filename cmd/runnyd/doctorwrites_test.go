@@ -68,9 +68,9 @@ func snapshotTree(t *testing.T, root string) []string {
 // accessor unconditionally, persisting an instance-id owned by whoever ran the
 // command — under `sudo runnyd -doctor -config <system home>`, root. The
 // service account could then be unable to read it, and InstancePrefix surfaces
-// a read denial as an error rather than regenerating, so runner-namespace
-// would fail at every subsequent startup: a read-only diagnostic bricking the
-// install it was run to diagnose.
+// a read denial as an error rather than regenerating, so every later
+// startup would fail. A read-only check would break the install that it was
+// supposed to diagnose.
 func TestCheckRunnerNamespaceReadOnlyPersistsNothing(t *testing.T) {
 	dir, _ := seedDiagnosableHome(t)
 	cfg := &home.Config{}
@@ -118,9 +118,8 @@ func TestCheckRunnerNamespaceReadOnlyUnreadableIDFails(t *testing.T) {
 	}
 }
 
-// The startup path is the opposite: generating the id there is deliberate —
-// it is also the proof that instance-id is writable, a startup requirement a
-// doctor pass must not paper over.
+// When the daemon checks its own home, the check saves an instance-id if the file
+// is missing.
 func TestCheckRunnerNamespaceWritableHomeStillPersists(t *testing.T) {
 	dir, _ := seedDiagnosableHome(t)
 
@@ -130,7 +129,7 @@ func TestCheckRunnerNamespaceWritableHomeStillPersists(t *testing.T) {
 	}
 	b, err := os.ReadFile(dir.InstanceIDPath())
 	if err != nil {
-		t.Fatalf("the startup path must persist instance-id: %v", err)
+		t.Fatalf("the check didn't save an instance-id in the daemon's own home: %v", err)
 	}
 	if strings.TrimSpace(string(b)) != c.Detail {
 		t.Errorf("persisted id %q, but the check reported %q", strings.TrimSpace(string(b)), c.Detail)

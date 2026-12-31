@@ -87,7 +87,7 @@ func WithHTTPClass(ctx context.Context, class HTTPClass) context.Context {
 
 // HTTPTransport is an http.RoundTripper that emits one KindHTTP event per
 // round trip on requests whose context carries an obs scope — a cycle scope
-// or a pull scope. A scope-less request (startup doctor checks, any test)
+// or a pull scope. A scope-less request (doctor checks, any test)
 // passes straight through to Base with no emitter work — the same
 // degradation contract as Action. It adds visibility only: no retries, no
 // header changes, no new network behavior.

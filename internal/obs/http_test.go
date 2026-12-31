@@ -122,8 +122,8 @@ func TestHTTPTransportUnannotatedClassIsOther(t *testing.T) {
 	}
 }
 
-// A scope-less request — the shared pull actor's blob traffic, startup
-// doctor checks — passes straight through: zero events, zero extra work.
+// A scope-less request — the shared pull actor's blob traffic, doctor
+// checks — passes straight through: zero events, zero extra work.
 func TestHTTPTransportScopelessIsPassthrough(t *testing.T) {
 	called := false
 	hc := &http.Client{Transport: &HTTPTransport{Base: roundTripFunc(func(*http.Request) (*http.Response, error) {

@@ -129,11 +129,6 @@ type Server struct {
 	// drain is already active, the verdict matters because the respawn loads
 	// the on-disk file regardless. Nil = Unimplemented (handler unwired).
 	ReloadFn func(ctx context.Context, reason string) ReloadResult
-	// UpgradeReloadFn is the UpgradeReload-verb variant: it may defer a
-	// config-parse failure to the respawn target's -test-config when the
-	// running binary's own parser rejects a forward-only config. The verb is
-	// the access boundary — plain Reload cannot defer. Nil = Unimplemented.
-	UpgradeReloadFn func(ctx context.Context, reason string) ReloadResult
 	// DrainFn returns the current drain status. Nil = never draining.
 	DrainFn func() DrainState
 	// LocalNetworkGrantFn reports the daemon's live Local Network (TCC) grant
@@ -597,9 +592,8 @@ func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runny
 	return &runnyv1.ResumeResponse{}, nil
 }
 
-// reloadResponse builds the proto response from a ReloadResult, stamping the
-// accepting process's boot_id. Shared by Reload and UpgradeReload (same
-// messages, same wire shape, different validation authority).
+// reloadResponse builds the proto response from a ReloadResult and sets boot_id
+// to this process's boot ID.
 func (s *Server) reloadResponse(r ReloadResult) *runnyv1.ReloadResponse {
 	resp := &runnyv1.ReloadResponse{
 		Accepted:            r.Accepted,
@@ -631,19 +625,6 @@ func (s *Server) Reload(ctx context.Context, req *runnyv1.ReloadRequest) (*runny
 	// Attempt AND verdict: unlike slot commands, a preflight rejection is
 	// itself the interesting fact for a fleet-wide drain.
 	logOperatorCommand(ctx, "reload", "", "reason", req.GetReason(), "accepted", r.Accepted, "started_drain", r.StartedDrain)
-	return s.reloadResponse(r), nil
-}
-
-// UpgradeReload is the upgrade-daemon verb: it may defer a config-parse failure
-// to the respawn target's -test-config when the running binary's own parser
-// rejects a forward-only config edit. A plain Reload cannot defer — the verb is
-// the access boundary.
-func (s *Server) UpgradeReload(ctx context.Context, req *runnyv1.ReloadRequest) (*runnyv1.ReloadResponse, error) {
-	if s.UpgradeReloadFn == nil {
-		return nil, status.Error(codes.Unimplemented, "upgrade-reload is not wired on this server")
-	}
-	r := s.UpgradeReloadFn(ctx, req.GetReason())
-	logOperatorCommand(ctx, "upgrade-reload", "", "reason", req.GetReason(), "accepted", r.Accepted, "started_drain", r.StartedDrain)
 	return s.reloadResponse(r), nil
 }
 

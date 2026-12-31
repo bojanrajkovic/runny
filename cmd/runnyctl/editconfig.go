@@ -162,7 +162,7 @@ func (c *ctl) editConfig(ctx context.Context) error {
 		fmt.Fprintln(c.out, "daemon not running; this config applies on next start")
 		return nil
 	}
-	return c.reloadWait(ctx, "runnyctl edit-config", c.plainReload, waitOpts{respawnTimeout: 90 * time.Second})
+	return c.reloadWait(ctx, "runnyctl edit-config", waitOpts{respawnTimeout: 90 * time.Second})
 }
 
 // applyConfig persists the edited bytes. The daemon writes them when it can,

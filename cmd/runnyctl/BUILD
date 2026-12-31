@@ -23,6 +23,8 @@ go_library(
         "main.go",
         "skew.go",
         "upgradedaemon.go",
+        "upgradedaemon_unix.go",
+        "upgradedaemon_windows.go",
     ],
     importpath = "github.com/bojanrajkovic/runny/cmd/runnyctl",
     visibility = ["//visibility:private"],

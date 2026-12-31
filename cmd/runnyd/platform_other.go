@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/bojanrajkovic/runny/internal/bounded"
-	"github.com/bojanrajkovic/runny/internal/home"
 	"github.com/bojanrajkovic/runny/internal/statemachine"
 	"github.com/bojanrajkovic/runny/internal/tart"
 	"github.com/bojanrajkovic/runny/internal/vm"
@@ -39,7 +38,3 @@ func vmPreflight() (bool, string) { return true, "" }
 // backend still reports one, so a fleet's traces/metrics never show an
 // empty/missing value for a host that's simply unsupported.
 func vmBackendName() string { return "unsupported" }
-
-// respawnPlistPath returns "", because a newer binary can't be installed here
-// while the old process runs. platform_darwin.go has the details.
-func respawnPlistPath(home.Dir) string { return "" }

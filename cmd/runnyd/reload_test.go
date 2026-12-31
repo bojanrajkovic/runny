@@ -1,17 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +19,6 @@ import (
 	"github.com/bojanrajkovic/runny/internal/home"
 	"github.com/bojanrajkovic/runny/internal/oci"
 	"github.com/bojanrajkovic/runny/internal/socket"
-	"github.com/bojanrajkovic/runny/internal/sysdaemon"
 )
 
 // testRSAKeyPath returns the path to a valid PEM-encoded RSA private key. The
@@ -258,204 +256,24 @@ func TestCheckDiskHeadroomImageAware(t *testing.T) {
 	}
 }
 
-// writeDaemonPlist writes a minimal launchd plist with program as
-// ProgramArguments[0] and returns the plist's path — the same fixture parseDeferralCheck
-// uses to resolve the respawn target via TargetPath.
-func writeDaemonPlist(t *testing.T, program string) string {
-	t.Helper()
-	dir := t.TempDir()
-	// Write a stub binary so EvalSymlinks succeeds.
-	bin := filepath.Join(dir, "runnyd-stub")
-	if err := os.WriteFile(bin, []byte("stub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(dir, "runnyd")
-	if err := os.Symlink(bin, link); err != nil {
-		t.Fatal(err)
-	}
-	// Use the provided program path if set; otherwise use our local stub.
-	target := program
-	if target == "" {
-		target = link
-	}
-	data := []byte(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>ProgramArguments</key><array><string>` + target + `</string></array>
-</dict></plist>`)
-	p := filepath.Join(dir, "daemon.plist")
-	if err := os.WriteFile(p, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
-// parseDeferralCheck pure-function coverage: (own-parse-fails × deferred ×
-// target verdict) → proceed or named refusal.
-func TestParseDeferralCheck(t *testing.T) {
-	configParseFail := []socket.DoctorCheck{{Name: "config-parse", OK: false, Detail: "yaml: error at line 1"}}
-	alwaysOK := configTester(func(_ context.Context, _, _ string) bool { return true })
-	alwaysNo := configTester(func(_ context.Context, _, _ string) bool { return false })
-
-	// A plist that TargetPath can resolve (any existing file as the target).
-	plistPath := writeDaemonPlist(t, "")
-
-	cases := []struct {
-		name     string
-		failed   []socket.DoctorCheck
-		deferred bool
-		test     configTester
-		wantLen  int
-		wantName string
-	}{
-		{
-			name:   "not deferred: config-parse passes through",
-			failed: configParseFail, deferred: false, test: alwaysOK,
-			wantLen: 1, wantName: "config-parse",
-		},
-		{
-			name:   "deferred + target accepts: cleared",
-			failed: configParseFail, deferred: true, test: alwaysOK,
-			wantLen: 0,
-		},
-		{
-			name:   "deferred + target refuses: respawn-target-config",
-			failed: configParseFail, deferred: true, test: alwaysNo,
-			wantLen: 1, wantName: "respawn-target-config",
-		},
-		{
-			name: "deferred but multiple failures: passes through unchanged",
-			failed: []socket.DoctorCheck{
-				{Name: "config-parse", OK: false},
-				{Name: "github-client:mac", OK: false},
-			},
-			deferred: true, test: alwaysOK,
-			wantLen: 2,
-		},
-		{
-			name:     "deferred but not config-parse: passes through",
-			failed:   []socket.DoctorCheck{{Name: "macos-guest-cap", OK: false}},
-			deferred: true, test: alwaysOK,
-			wantLen: 1, wantName: "macos-guest-cap",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := parseDeferralCheck(context.Background(), "", plistPath, tc.failed, tc.deferred, tc.test)
-			if len(got) != tc.wantLen {
-				t.Fatalf("len(got)=%d, want %d; got=%+v", len(got), tc.wantLen, got)
-			}
-			if tc.wantName != "" && (len(got) == 0 || got[0].Name != tc.wantName) {
-				t.Errorf("got[0].Name=%q, want %q", got[0].Name, tc.wantName)
-			}
-		})
-	}
-}
-
-// When TargetPath can't resolve (no plist), deferred deferral must refuse with
-// respawn-target-config rather than silently accepting — the stale-symlink guard.
-func TestParseDeferralCheckNoResolvedTarget(t *testing.T) {
-	configParseFail := []socket.DoctorCheck{{Name: "config-parse", OK: false, Detail: "yaml: error"}}
-	alwaysOK := configTester(func(_ context.Context, _, _ string) bool { return true })
-	got := parseDeferralCheck(context.Background(), "", "/nonexistent/plist.xml", configParseFail, true, alwaysOK)
-	if len(got) != 1 || got[0].Name != "respawn-target-config" {
-		t.Errorf("unresolvable target: got %+v, want [{Name: respawn-target-config}]", got)
-	}
-}
-
-// On macOS, respawnPlistPath must return the path of the daemon's launchd plist.
-// On other platforms, it must return "", so that runnyd refuses an UpgradeReload.
-func TestRespawnPlistPath(t *testing.T) {
-	userHome := t.TempDir()
-	t.Setenv("HOME", userHome)
-	cases := []struct {
-		name string
-		dir  home.Dir
-		want string
-	}{
-		{"system daemon", home.Dir(home.SystemHomeDir), sysdaemon.PlistPath()},
-		{
-			"per-user agent", home.Dir(filepath.Join(userHome, ".runny")),
-			filepath.Join(userHome, "Library", "LaunchAgents", sysdaemon.Label+".plist"),
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			want := tc.want
-			if runtime.GOOS != "darwin" {
-				want = ""
-			}
-			if got := respawnPlistPath(tc.dir); got != want {
-				t.Errorf("respawnPlistPath(%q) = %q, want %q", tc.dir, got, want)
-			}
-		})
-	}
-}
-
-// When the running runnyd can't read the config, an UpgradeReload on a per-user
-// agent checks the config with the runnyd from the agent's plist. If the plist
-// doesn't exist, the UpgradeReload fails with the parse error.
-func TestUpgradeReloadPerUserAgent(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("only macOS supports UpgradeReload")
-	}
+// If the running daemon can't parse the config, a reload fails and doesn't start
+// a drain.
+func TestReloadRefusesUnparseableConfig(t *testing.T) {
 	configPath := writeTestConfigFile(t, []byte("pools: [\n"))
-	upgradeReload := func(t *testing.T, userHome string) (socket.ReloadResult, *drainer) {
-		t.Helper()
-		d, _, _ := newTestDrainer(&stubSlot{st: jobSt})
-		var mu sync.Mutex
-		dir := home.Dir(filepath.Join(userHome, ".runny"))
-		return runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), dir, configPath, d, nil, "test", "", true), d
+	d, _, _ := newTestDrainer(&stubSlot{st: jobSt})
+	var mu sync.Mutex
+	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, d, nil, "test", "")
+	if res.Accepted || len(res.FailedChecks) != 1 || res.FailedChecks[0].Name != "config-parse" {
+		t.Errorf("got accepted=%v checks=%+v, want a config-parse failure", res.Accepted, res.FailedChecks)
 	}
-
-	t.Run("new runnyd accepts the config", func(t *testing.T) {
-		userHome := t.TempDir()
-		t.Setenv("HOME", userHome)
-		newRunnyd := filepath.Join(userHome, "runnyd")
-		script := "#!/bin/sh\necho '{\"status\":\"ok\",\"errors\":[],\"warnings\":[]}'\n"
-		if err := os.WriteFile(newRunnyd, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		plistPath := filepath.Join(userHome, "Library", "LaunchAgents", sysdaemon.Label+".plist")
-		if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(writeDaemonPlist(t, newRunnyd), plistPath); err != nil {
-			t.Fatal(err)
-		}
-
-		res, d := upgradeReload(t, userHome)
-		if !res.Accepted {
-			t.Fatalf("reload refused: %+v", res.FailedChecks)
-		}
-		if !d.deferConfigParse.Load() {
-			t.Error("deferConfigParse = false, want true when the new runnyd accepts the config")
-		}
-	})
-
-	t.Run("no plist", func(t *testing.T) {
-		userHome := t.TempDir()
-		t.Setenv("HOME", userHome)
-		res, d := upgradeReload(t, userHome)
-		if res.Accepted || len(res.FailedChecks) != 1 || res.FailedChecks[0].Name != "config-parse" {
-			t.Errorf("got accepted=%v checks=%+v, want a config-parse failure", res.Accepted, res.FailedChecks)
-		}
-		if d.deferConfigParse.Load() {
-			t.Error("deferConfigParse = true, want false when the plist doesn't exist")
-		}
-	})
+	if reason := d.Reason(); reason != "" {
+		t.Errorf("drain reason = %q, want no drain", reason)
+	}
 }
 
-// exitConfigVerdict: the authority is whichever binary respawns. A normal drain
-// runs this binary's local checks; an UpgradeReload drain (deferred) defers to
-// the respawn target, re-validating a mid-drain edit (sha != acceptedSHA) but
-// trusting already-vetted unchanged bytes without a re-exec.
 func TestExitConfigVerdict(t *testing.T) {
-	ctx := context.Background()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	plist := writeDaemonPlist(t, "") // resolvable respawn target for the deferred cases
-	accept := configTester(func(_ context.Context, _, _ string) bool { return true })
-	refuse := configTester(func(_ context.Context, _, _ string) bool { return false })
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
 	prefix := home.WorstCasePrefix()
 
 	validPath := writeTestConfigFile(t, validConfigYAML(t, 1, "exit"))
@@ -476,52 +294,35 @@ func TestExitConfigVerdict(t *testing.T) {
 `))
 	unparseablePath := writeTestConfigFile(t, []byte("pools: [\n"))
 
-	t.Run("normal drain, valid config → proceed", func(t *testing.T) {
-		if ok, d := exitConfigVerdict(ctx, log, validPath, prefix, validSHA, false, "", accept); !ok {
-			t.Errorf("want proceed, got hold %q", d)
+	const changed = "config changed during the drain"
+	t.Run("an unchanged config lets the daemon exit", func(t *testing.T) {
+		logs.Reset()
+		if ok, d := exitConfigVerdict(log, validPath, prefix, validSHA); !ok {
+			t.Errorf("got ok=false detail=%q, want ok", d)
+		}
+		if strings.Contains(logs.String(), changed) {
+			t.Errorf("logged a change for an unchanged file:\n%s", logs.String())
 		}
 	})
-	t.Run("normal drain, bad key → hold on github-client", func(t *testing.T) {
-		ok, d := exitConfigVerdict(ctx, log, badKeyPath, prefix, "", false, "", accept)
+	t.Run("a changed but valid config lets the daemon exit, and the check logs a warning", func(t *testing.T) {
+		logs.Reset()
+		if ok, d := exitConfigVerdict(log, validPath, prefix, "stalesha"); !ok {
+			t.Errorf("got ok=false detail=%q, want ok", d)
+		}
+		if !strings.Contains(logs.String(), changed) {
+			t.Errorf("want a warning about the change, got logs:\n%s", logs.String())
+		}
+	})
+	t.Run("a missing GitHub App key keeps the daemon up", func(t *testing.T) {
+		ok, d := exitConfigVerdict(log, badKeyPath, prefix, "")
 		if ok || !strings.Contains(d, "github-client") {
-			t.Errorf("want hold naming github-client, got ok=%v detail=%q", ok, d)
+			t.Errorf("got ok=%v detail=%q, want a github-client failure", ok, d)
 		}
 	})
-	t.Run("normal drain, unparseable → hold", func(t *testing.T) {
-		ok, d := exitConfigVerdict(ctx, log, unparseablePath, prefix, "", false, "", accept)
+	t.Run("a config that doesn't parse keeps the daemon up", func(t *testing.T) {
+		ok, d := exitConfigVerdict(log, unparseablePath, prefix, "")
 		if ok || !strings.Contains(d, "no longer parses") {
-			t.Errorf("want parse hold, got ok=%v detail=%q", ok, d)
-		}
-	})
-	t.Run("deferred, unparseable, target accepts → proceed", func(t *testing.T) {
-		if ok, d := exitConfigVerdict(ctx, log, unparseablePath, prefix, "oldsha", true, plist, accept); !ok {
-			t.Errorf("want proceed when respawn target accepts, got hold %q", d)
-		}
-	})
-	t.Run("deferred, unparseable, target refuses → hold", func(t *testing.T) {
-		ok, d := exitConfigVerdict(ctx, log, unparseablePath, prefix, "oldsha", true, plist, refuse)
-		if ok || !strings.Contains(d, "not accepted") {
-			t.Errorf("want hold, got ok=%v detail=%q", ok, d)
-		}
-	})
-	t.Run("deferred, parseable config, target accepts → proceed", func(t *testing.T) {
-		if ok, d := exitConfigVerdict(ctx, log, validPath, prefix, "stalesha", true, plist, accept); !ok {
-			t.Errorf("want proceed when the respawn target accepts, got hold %q", d)
-		}
-	})
-	t.Run("deferred, parseable config, target refuses → hold", func(t *testing.T) {
-		ok, d := exitConfigVerdict(ctx, log, validPath, prefix, "stalesha", true, plist, refuse)
-		if ok || !strings.Contains(d, "not accepted by the respawn target") {
-			t.Errorf("want hold, got ok=%v detail=%q", ok, d)
-		}
-	})
-	t.Run("deferred always consults the target, even when sha == acceptedSHA", func(t *testing.T) {
-		// No acceptedSHA short-circuit: a plain Reload joining the drain can advance
-		// acceptedSHA to bytes vetted only against the OLD binary, so a SHA match is
-		// not proof the target accepts. The target's refusal must still hold the exit.
-		ok, d := exitConfigVerdict(ctx, log, validPath, prefix, validSHA, true, plist, refuse)
-		if ok || !strings.Contains(d, "not accepted by the respawn target") {
-			t.Errorf("want hold (target consulted despite sha match), got ok=%v detail=%q", ok, d)
+			t.Errorf("got ok=%v detail=%q, want a parse failure", ok, d)
 		}
 	})
 }

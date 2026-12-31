@@ -169,7 +169,7 @@ func TestReloadWaitStopsEarly(t *testing.T) {
 		var stderr bytes.Buffer
 		c := &ctl{client: &fakeReloadClient{reload: accepted, polls: []pollResult{oldDaemon}}, out: io.Discard, err: &stderr}
 		time.AfterFunc(20*time.Millisecond, cancel)
-		if err := c.reloadWait(ctx, "test", c.plainReload, waitOpts{respawnTimeout: time.Minute}); err != nil {
+		if err := c.reloadWait(ctx, "test", waitOpts{respawnTimeout: time.Minute}); err != nil {
 			t.Errorf("error = %v, want nil", err)
 		}
 		if !strings.Contains(stderr.String(), note) {
@@ -178,7 +178,7 @@ func TestReloadWaitStopsEarly(t *testing.T) {
 	})
 	t.Run("the overall timeout returns an error", func(t *testing.T) {
 		c := &ctl{client: &fakeReloadClient{reload: accepted, polls: []pollResult{oldDaemon}}, out: io.Discard, err: io.Discard}
-		err := c.reloadWait(t.Context(), "test", c.plainReload, waitOpts{respawnTimeout: time.Minute, overallTimeout: 20 * time.Millisecond})
+		err := c.reloadWait(t.Context(), "test", waitOpts{respawnTimeout: time.Minute, overallTimeout: 20 * time.Millisecond})
 		if err == nil || !strings.Contains(err.Error(), note) {
 			t.Errorf("error = %v, want it to say that the reload continues", err)
 		}
@@ -188,7 +188,7 @@ func TestReloadWaitStopsEarly(t *testing.T) {
 func TestReloadWaitRefusedNeverPolls(t *testing.T) {
 	fc := &fakeReloadClient{reload: &runnyv1.ReloadResponse{}, polls: []pollResult{newDaemon}}
 	c := &ctl{client: fc, out: io.Discard, err: io.Discard}
-	err := c.reloadWait(t.Context(), "test", c.plainReload, waitOpts{respawnTimeout: time.Minute})
+	err := c.reloadWait(t.Context(), "test", waitOpts{respawnTimeout: time.Minute})
 	if err == nil || !strings.Contains(err.Error(), "reload refused") {
 		t.Errorf("error = %v, want a refusal", err)
 	}
@@ -211,7 +211,7 @@ func TestReloadWaitJSONPrintsOneDocument(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout bytes.Buffer
 			c := &ctl{client: &fakeReloadClient{reload: accepted, polls: []pollResult{tc.poll}}, json: true, out: &stdout, err: io.Discard}
-			err := c.reloadWait(t.Context(), "test", c.plainReload, waitOpts{})
+			err := c.reloadWait(t.Context(), "test", waitOpts{})
 			if (err != nil) != tc.wantErr {
 				t.Errorf("error = %v, want an error: %v", err, tc.wantErr)
 			}

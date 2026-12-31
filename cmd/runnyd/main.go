@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -33,13 +32,11 @@ import (
 	"github.com/bojanrajkovic/runny/internal/logring"
 	"github.com/bojanrajkovic/runny/internal/obs"
 	"github.com/bojanrajkovic/runny/internal/oci"
-	"github.com/bojanrajkovic/runny/internal/respawn"
 	"github.com/bojanrajkovic/runny/internal/socket"
 	"github.com/bojanrajkovic/runny/internal/sshx"
 	"github.com/bojanrajkovic/runny/internal/statemachine"
 	"github.com/bojanrajkovic/runny/internal/tart"
 	"github.com/bojanrajkovic/runny/internal/telemetry"
-	"github.com/bojanrajkovic/runny/internal/versioncore"
 	"github.com/bojanrajkovic/runny/internal/vhdx"
 )
 
@@ -74,8 +71,7 @@ func run(parent context.Context) error {
 	flag.Parse()
 
 	// -version returns before runnyd opens the home, the config, or the lock, so
-	// it works on a misconfigured host. respawn.TargetVersion uses it to read
-	// the version of a binary that isn't running yet.
+	// it works on a misconfigured host.
 	if *showVersion {
 		fmt.Println(version)
 		return nil
@@ -392,12 +388,7 @@ func run(parent context.Context) error {
 	// share one drainer. It drives every slot to a
 	// stable state (wedged, or paused in BACKOFF — running jobs finish
 	// first), then exits for a launchd cold start.
-	//
-	// Two-step init: the exitGate closure references d.deferConfigParse, so d
-	// must be declared before its struct literal is evaluated (closures capture
-	// variables, not values — the variable must be in scope when the literal runs).
-	var d *drainer
-	d = &drainer{
+	d := &drainer{
 		log:  logger,
 		stop: stop,
 		// The local exit gate, shared by both causes: before handing the
@@ -407,8 +398,7 @@ func run(parent context.Context) error {
 		// socketless one. Local file I/O only: no network work at the exit
 		// seam (a refusal there would have no good answer).
 		exitGate: func(acceptedSHA string) (bool, string) {
-			return exitConfigVerdict(ctx, logger, configPath, prefix, acceptedSHA,
-				d.deferConfigParse.Load(), respawnPlistPath(dir), execConfigTest)
+			return exitConfigVerdict(logger, configPath, prefix, acceptedSHA)
 		},
 	}
 	for _, s := range slots {
@@ -416,20 +406,14 @@ func run(parent context.Context) error {
 		s.OnChange(d.observe)
 	}
 
-	// Reload entry point, shared by the Reload RPC, UpgradeReload RPC, and
-	// SIGHUP (below) — see runReload's doc comment for the shared semantics.
-	// requestReload binds the fixed deps (reloadMu, logger, dir, configPath,
-	// d, slots) once, so every call site below passes only what actually
-	// varies per caller — source, reason, and deferToRespawnTarget.
+	// requestReload calls runReload with the arguments that are the same for every
+	// caller.
 	var reloadMu sync.Mutex
-	requestReload := func(ctx context.Context, source, reason string, deferToRespawnTarget bool) socket.ReloadResult {
-		return runReload(ctx, &reloadMu, logger, dir, configPath, d, slots, source, reason, deferToRespawnTarget)
+	requestReload := func(ctx context.Context, source, reason string) socket.ReloadResult {
+		return runReload(ctx, &reloadMu, logger, dir, configPath, d, slots, source, reason)
 	}
 	srv.ReloadFn = func(ctx context.Context, reason string) socket.ReloadResult {
-		return requestReload(ctx, "rpc", reason, false)
-	}
-	srv.UpgradeReloadFn = func(ctx context.Context, reason string) socket.ReloadResult {
-		return requestReload(ctx, "rpc/upgrade", reason, true)
+		return requestReload(ctx, "rpc", reason)
 	}
 	srv.DrainFn = d.State
 	srv.PruneFn = func(ctx context.Context, apply bool) socket.PrunePlan {
@@ -448,24 +432,6 @@ func run(parent context.Context) error {
 		srv.LocalNetworkGrantFn = sampler.read
 		go sampler.run(ctx)
 	}
-
-	// Log a message when launchd would start a newer runnyd than the one that's
-	// running, so an operator who reads logs instead of running runnyctl sees the
-	// same upgrade hint. The path of the newer binary comes from the daemon's
-	// launchd plist, because os.Executable returns the path of the running version.
-	// If the plist doesn't exist, runnyd doesn't log the message.
-	notice := &upgradeNotice{
-		log:     logger,
-		running: versioncore.Core(version),
-		resolve: func(ctx context.Context) string {
-			v, ok := respawn.TargetVersion(ctx, respawnPlistPath(dir))
-			if !ok {
-				return ""
-			}
-			return versioncore.Core(v)
-		},
-	}
-	go notice.run(ctx)
 
 	// SIGHUP maps to the same validated reload path; the channel was claimed
 	// before the startup gauntlet (above) so the default process-terminate
@@ -486,7 +452,7 @@ func run(parent context.Context) error {
 				d.recheck()
 				continue
 			}
-			_ = requestReload(ctx, "SIGHUP", "", false)
+			_ = requestReload(ctx, "SIGHUP", "")
 		}
 	}()
 
@@ -541,14 +507,9 @@ func sweepVMsDir(vmsDir string, logger *slog.Logger) error {
 // portably reproducible in a unit test either).
 var removeAll = os.RemoveAll
 
-// runReload is the shared reload entry point for the Reload RPC, UpgradeReload
-// RPC, and SIGHUP — see run()'s three call sites, which all serialize through
-// the same reloadMu and drainer d. deferToRespawnTarget is the
-// UpgradeReload-only capability: when true and the running binary's own
-// parser rejects the config, the exit gate may consult the respawn target's
-// -test-config instead (forward-only config edits that only the new binary
-// can parse). Plain Reload and SIGHUP always pass false — the verb is the
-// access boundary; a bool could be forged.
+// runReload checks the config on disk and, if it passes, starts a drain that ends
+// with a restart. The Reload RPC handler and the SIGHUP handler both call it. The log and the drain
+// reason include source, which is "rpc" or "SIGHUP".
 //
 // Serialized so concurrent callers never run overlapping preflights (each
 // serialized call still revalidates fresh). It never gates on an active
@@ -556,38 +517,11 @@ var removeAll = os.RemoveAll
 // validated, so the verdict matters most then. The drain is daemon-owned,
 // never tied to the caller's context — a runnyctl that disconnects after
 // acceptance cannot orphan it.
-func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, dir home.Dir, configPath string, d *drainer, slots []*statemachine.Slot, source, reason string, deferToRespawnTarget bool) socket.ReloadResult {
+func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, dir home.Dir, configPath string, d *drainer, slots []*statemachine.Slot, source, reason string) socket.ReloadResult {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
 	logger.Info("config reload requested", "source", source, "reason", reason)
-	// Refuse UpgradeReload outright where in-place binary upgrade cannot
-	// happen, BEFORE any drain starts. Accepting it and quietly behaving like a
-	// plain reload would be a silent failure of the worst kind: the operator
-	// believes they upgraded the binary when they only reloaded config.
-	plistPath := respawnPlistPath(dir)
-	if deferToRespawnTarget && plistPath == "" {
-		detail := "in-place binary upgrade is not possible on this platform: a running executable cannot be replaced, " +
-			"so no newer binary can be staged at the path the service supervisor would respawn. " +
-			"Let the slots finish their jobs, then upgrade the package. On Windows, `choco upgrade runny` restarts " +
-			"the service, which ends any running job. See docs/deploy.md."
-		logger.Error("upgrade-daemon refused", "detail", detail)
-		return socket.ReloadResult{
-			FailedChecks: []socket.DoctorCheck{{Name: "upgrade-unsupported", OK: false, Detail: detail}},
-			Draining:     d.Reason(),
-		}
-	}
-	// Without a plist, runnyd can't find the binary that launchd would start next,
-	// so handle UpgradeReload like a plain reload. Otherwise the exit gate would
-	// reject the config on every attempt, and the drained daemon would never exit.
-	if _, err := os.Stat(plistPath); errors.Is(err, fs.ErrNotExist) {
-		deferToRespawnTarget = false
-	}
 	sha, failed, warnings := preflightReload(ctx, dir, configPath)
-	// RPC-gated deferral: on a lone config-parse failure, UpgradeReload may
-	// ask the respawn target whether it accepts the config. If so, clear the
-	// failure and let the drain proceed; if not (stale symlink = target is the
-	// old binary), substitute a synthetic check so the operator knows why.
-	failed = parseDeferralCheck(ctx, configPath, plistPath, failed, deferToRespawnTarget, execConfigTest)
 	for _, c := range warnings {
 		logger.Warn("reload validation warning (not blocking)", "check", c.Name, "detail", c.Detail)
 	}
@@ -625,16 +559,6 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 	drainReason := "config reload (" + source + ")"
 	if reason != "" {
 		drainReason += ": " + reason
-	}
-	// Cause-gate BEFORE Start: d.Start synchronously rechecks convergence and
-	// can spawn tryExit immediately (an already-stable fleet — operator-paused
-	// slots), whose exit gate reads deferConfigParse. Setting it first closes
-	// that race so an idle-fleet UpgradeReload never refuses on its own parse
-	// before the flag lands. The flag only gates the exit gate, which never
-	// runs until draining, so setting it pre-Start is safe; it also covers the
-	// merge case (a wedge drain a later UpgradeReload joins mid-flight).
-	if deferToRespawnTarget {
-		d.SetDeferConfigParse()
 	}
 	startedDrain := d.Start(drainReason, sha)
 	if !startedDrain {

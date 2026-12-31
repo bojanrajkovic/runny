@@ -1155,22 +1155,6 @@ func TestReloadLogsAttemptAndVerdict(t *testing.T) {
 	})
 }
 
-func TestUpgradeReloadLogsVerdict(t *testing.T) {
-	ring := captureDaemonLog(t)
-	stubUsername(t, "bob")
-	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
-	srv.UpgradeReloadFn = func(ctx context.Context, reason string) ReloadResult {
-		return ReloadResult{Accepted: true, StartedDrain: true}
-	}
-	if _, err := srv.UpgradeReload(asOperator(t.Context(), 503), &runnyv1.ReloadRequest{Reason: "upgrade"}); err != nil {
-		t.Fatal(err)
-	}
-	wantOperatorLine(t, ring, "operator upgrade-reload", map[string]string{
-		"operator_uid": "503", "operator_user": "bob",
-		"reason": "upgrade", "accepted": "true", "started_drain": "true",
-	})
-}
-
 // Prune apply logs the operator and the reclaim outcome; a dry-run is a read
 // and logs nothing.
 func TestPruneApplyLogsOperatorDryRunDoesNot(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/bojanrajkovic/runny/internal/home"
 	"github.com/bojanrajkovic/runny/internal/statemachine"
 	"github.com/bojanrajkovic/runny/internal/tart"
 	"github.com/bojanrajkovic/runny/internal/vm"
@@ -42,7 +41,3 @@ func vmPreflight() (bool, string) {
 // vmBackendName identifies the VM backend for the telemetry resource
 // attribute (see telemetry.Setup's backend param).
 func vmBackendName() string { return "hcs" }
-
-// respawnPlistPath returns "", because a newer binary can't be installed here
-// while the old process runs. platform_darwin.go has the details.
-func respawnPlistPath(home.Dir) string { return "" }

@@ -1061,16 +1061,10 @@ func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*gi
 		// would fail at MINT_JIT forever.
 		checks = append(checks, checkRunnerNamespace(dir, cfg, readOnlyHome), checkMacOSGuestCap(cfg))
 
-		// Local Network (TCC): a self-daemonized / reparented runnyd (one launchd
-		// did not start) is silently denied vmnet access, so guest dials fail "no
-		// route to host"; a launchd-started daemon of any uid is auto-allowed. The
-		// orphaned context fails this check immediately; otherwise the probe only
-		// asserts once a vmnet interface is up, so at idle startup it is
-		// informational — run `runnyd -doctor` (or the Doctor RPC) while a guest is
-		// running to confirm the grant. Only meaningful on darwin (docs/deploy.md).
+		// Only macOS has the Local Network permission. The probe can confirm it only
+		// after a guest boots, so the check passes as unconfirmed before that.
 		if runtime.GOOS == "darwin" {
-			ok, detail := localNetworkReach()
-			add("local-network", ok, detail)
+			checks = append(checks, localNetworkCheck(probeLocalNetwork()))
 		}
 
 		for _, gh := range clients {

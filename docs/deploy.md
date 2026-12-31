@@ -387,6 +387,8 @@ Whether macOS asks for permission depends on how runnyd started:
 
 To check the permission, run `runnyctl doctor` while a guest is starting, and look at `local-network`. Don't use `runnyd -doctor` for this. It tests your shell's access, which can work when the daemon's doesn't.
 
+If the check passes with `unconfirmed`, runnyd couldn't tell whether it has permission. Either no guest has started yet, or the test connection timed out. Run `runnyctl doctor` again while a guest is running.
+
 If the check fails:
 
 - **For a per-user agent,** open **System Settings → Privacy & Security → Local Network** and turn on `runnyd`. Then [restart the agent](#stopping-or-restarting-the-daemon).

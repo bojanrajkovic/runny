@@ -1,73 +1,70 @@
 package main
 
 import (
+	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/bojanrajkovic/runny/internal/socket"
 	runnyv1 "github.com/bojanrajkovic/runny/proto/runny/v1"
 )
 
-func TestReachableErr(t *testing.T) {
-	if !reachableErr(nil) {
-		t.Error("a successful dial must read as reachable")
+func TestClassifyGatewayDial(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want runnyv1.LocalNetworkGrant
+	}{
+		{"connected", nil, runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_REACHABLE},
+		{"connection refused", syscall.ECONNREFUSED, runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_REACHABLE},
+		{"no route to host", syscall.EHOSTUNREACH, runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_DENIED},
+		{"network unreachable", syscall.ENETUNREACH, runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_DENIED},
+		{"timed out", syscall.ETIMEDOUT, runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN},
 	}
-	if !reachableErr(syscall.ECONNREFUSED) {
-		t.Error("a refused connection (RST) must read as reachable")
-	}
-	if reachableErr(syscall.EHOSTUNREACH) {
-		t.Error("'no route to host' must NOT read as reachable — it is the TCC-denial signature")
-	}
-	if reachableErr(syscall.ENETUNREACH) {
-		t.Error("'network unreachable' must NOT read as reachable")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, detail := classifyGatewayDial(tc.err)
+			if got != tc.want {
+				t.Errorf("grant = %v, want %v", got, tc.want)
+			}
+			if tc.want != runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_REACHABLE && !strings.Contains(detail, tc.err.Error()) {
+				t.Errorf("detail = %q, want it to include the dial error %q", detail, tc.err)
+			}
+		})
 	}
 }
 
-// On a host with no vmnet interface (any CI box, the Linux dev box), the
-// probe must stay quiet rather than false-alarm.
-func TestLocalNetworkReachSkipsWithoutVmnet(t *testing.T) {
+func TestLocalNetworkCheck(t *testing.T) {
+	cases := []struct {
+		name   string
+		grant  runnyv1.LocalNetworkGrant
+		wantOK bool
+	}{
+		{"reachable passes", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_REACHABLE, true},
+		{"unconfirmed after a timeout passes", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN, true},
+		{"denied fails", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_DENIED, false},
+		{"self-daemonized fails", runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_SELF_DAEMONIZED, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := socket.DoctorCheck{Name: "local-network", OK: tc.wantOK, Detail: "the probe's detail"}
+			if got := localNetworkCheck(tc.grant, "the probe's detail"); got != want {
+				t.Errorf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// Before the first guest boots, the guest network doesn't exist, so the probe
+// can't tell whether macOS allows access.
+func TestProbeLocalNetworkUnknownWithoutVmnet(t *testing.T) {
 	if vmnetInterfaceUp() {
-		t.Skip("a 192.168.64.0/24 interface is present; the live probe would run")
+		t.Skip("this host has a 192.168.64.0/24 interface, so the probe would dial it")
 	}
-	ok, detail := localNetworkReach()
-	if !ok {
-		t.Errorf("idle host without vmnet should not fail the check: %q", detail)
-	}
-}
-
-// Only a routing error is the TCC-denial signature; a timeout (or other
-// ambiguous error) must NOT read as denied — else a slow gateway at guest boot
-// raises a false alarm.
-func TestDeniedErr(t *testing.T) {
-	if !deniedErr(syscall.EHOSTUNREACH) {
-		t.Error("'no route to host' must read as denied — the TCC-denial signature")
-	}
-	if !deniedErr(syscall.ENETUNREACH) {
-		t.Error("'network unreachable' must read as denied")
-	}
-	if deniedErr(syscall.ETIMEDOUT) {
-		t.Error("a dial timeout must NOT read as denied — it is ambiguous, not a routing failure")
-	}
-	if deniedErr(syscall.ECONNREFUSED) {
-		t.Error("a refused connection is reachable, not denied")
-	}
-	if deniedErr(nil) {
-		t.Error("a successful dial is not denied")
-	}
-}
-
-// Without a vmnet interface the daemon cannot determine its grant, so the honest
-// classification is UNKNOWN — which runnyctl reports as unconfirmed,
-// never a false REACHABLE or DENIED.
-func TestLocalNetworkGrantUnknownWithoutVmnet(t *testing.T) {
-	if vmnetInterfaceUp() {
-		t.Skip("a 192.168.64.0/24 interface is present; the live probe would run")
-	}
-	// Pin foreground: the UNKNOWN-without-vmnet arm is reached only past the
-	// orphaned short-circuit, so the test asserts the reachability arm, not the
-	// launch-context one.
+	// The probe looks for the interface only if the process isn't self-daemonized.
 	defer func(orig func() launchContext) { launchContextNow = orig }(launchContextNow)
 	launchContextNow = func() launchContext { return launchForeground }
-	if got := localNetworkGrant(); got != runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN {
+	if got, _ := probeLocalNetwork(); got != runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN {
 		t.Errorf("grant without vmnet = %v, want UNKNOWN", got)
 	}
 }

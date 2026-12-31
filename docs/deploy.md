@@ -208,7 +208,7 @@ sudo RUNNYD=$(pwd)/bazel-bin/cmd/runnyd/runnyd_/runnyd \
      ./tools/deploy/install-system.sh
 ```
 
-The script makes your account the only operator. It doesn't install a config, so on a new Mac, run `sudo /usr/local/libexec/runny/runnyctl install-daemon --config ./config.yaml` next.
+The script passes its arguments to `install-daemon`, so you can add `--config ./config.yaml` and `--operator` after the script's name. With no `--operator`, your account is the only operator. With no `--config`, run `sudo /usr/local/libexec/runny/runnyctl install-daemon --config ./config.yaml` next on a new Mac.
 
 **`sudo runnyctl uninstall-daemon` deletes the whole runny folder,** including the config and the GitHub App private key. Back up `config.yaml` first if you want to keep it. The command keeps the `_runny` account for a later install. [ADR-0020](architecture-decisions/0020-headless-system-daemon.md) explains why it deletes the folder.
 

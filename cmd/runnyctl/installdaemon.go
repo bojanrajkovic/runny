@@ -233,11 +233,10 @@ func resolveOperators(flags []string, sudoUser string) ([]string, error) {
 	return operators, nil
 }
 
-// perUserAgentGuard is the pure guard decision over the operator and the probe
-// result. A registered per-user agent is a hard refusal. An inconclusive probe does
-// NOT block — a transient launchctl failure must not stop a privileged install, so
-// it warns instead, and the competing-registration doctor check plus the
-// single-instance flock are the remaining safety nets.
+// perUserAgentGuard decides whether install-daemon can continue. If the operator
+// has a registered per-user agent, it returns an error. If the probe was
+// inconclusive, it returns a warning and the install continues, because a brief
+// launchctl failure shouldn't stop an install.
 func perUserAgentGuard(operator, guiTarget string, reg launchd.Result) (refuse error, warning string) {
 	switch reg {
 	case launchd.Registered:
@@ -251,8 +250,9 @@ func perUserAgentGuard(operator, guiTarget string, reg launchd.Result) (refuse e
 		), ""
 	case launchd.Indeterminate:
 		return nil, fmt.Sprintf(
-			"couldn't verify whether a per-user runnyd agent is registered for %s (launchctl probe inconclusive); "+
-				"if `runnyctl doctor` later flags a competing registration, withdraw the per-user agent", operator,
+			"launchctl couldn't tell whether %s has a per-user runnyd LaunchAgent. To check, run `launchctl print %s` "+
+				"as that user. If the agent is registered, run `runnyctl uninstall-daemon --user` as that user",
+			operator, guiTarget,
 		)
 	}
 	return nil, ""

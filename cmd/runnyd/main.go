@@ -833,8 +833,6 @@ func preflightReload(ctx context.Context, dir home.Dir, configPath string) (sha 
 // unchanged, except for these checks:
 //
 //   - local-network only warns, because no config change can fix it.
-//   - competing-registration only warns, because a leftover per-user agent doesn't
-//     affect whether the new config is valid.
 //   - disk-headroom rejects the reload with a longer detail. The daemon
 //     measures the disk while guests are running, and the restart deletes those
 //     guests' disks. The longer detail tells the operator that those disks use
@@ -845,7 +843,7 @@ func splitPreflightChecks(checks []socket.DoctorCheck) (failed, warnings []socke
 			continue
 		}
 		switch c.Name {
-		case "local-network", "competing-registration":
+		case "local-network":
 			warnings = append(warnings, c)
 		case "disk-headroom":
 			c.Detail += " (the disks of running guests use some of the space, and the restart deletes those disks)"
@@ -1073,10 +1071,6 @@ func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*gi
 		if runtime.GOOS == "darwin" {
 			ok, detail := localNetworkReach()
 			add("local-network", ok, detail)
-			// A per-user runnyd agent co-registered with this system daemon is the one
-			// cross-shape conflict the ownership model no longer auto-resolves — surface
-			// it loudly here so a headless operator can spot it in one command.
-			checks = append(checks, checkCompetingRegistration(ctx, dir))
 		}
 
 		for _, gh := range clients {

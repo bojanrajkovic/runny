@@ -109,18 +109,12 @@ func TestSplitPreflightChecks(t *testing.T) {
 	failed, warnings := splitPreflightChecks([]socket.DoctorCheck{
 		{Name: "platform", OK: true, Detail: "darwin/arm64"},
 		{Name: "local-network", OK: false, Detail: "cannot reach the guest subnet"},
-		{Name: "competing-registration", OK: false, Detail: "a per-user runnyd agent is registered"},
 		{Name: "disk-headroom", OK: false, Detail: "12GB free; <30GB risks mid-job disk exhaustion"},
 		{Name: "runner-perm:org:example", OK: false, Detail: "401"},
 	})
-	// local-network AND competing-registration both become warnings — neither
-	// affects whether the new config is valid, so neither must refuse a reload.
-	warnNames := map[string]bool{}
-	for _, c := range warnings {
-		warnNames[c.Name] = true
-	}
-	if len(warnings) != 2 || !warnNames["local-network"] || !warnNames["competing-registration"] {
-		t.Errorf("warnings = %+v, want local-network + competing-registration", warnings)
+	// A failed local-network check only warns, because no config change can fix it.
+	if len(warnings) != 1 || warnings[0].Name != "local-network" {
+		t.Errorf("warnings = %+v, want only local-network", warnings)
 	}
 	if len(failed) != 2 {
 		t.Fatalf("failed = %+v, want disk-headroom + runner-perm", failed)

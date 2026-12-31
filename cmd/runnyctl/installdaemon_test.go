@@ -123,8 +123,8 @@ func TestPerUserAgentGuard(t *testing.T) {
 		t.Errorf("an absent agent must proceed cleanly, got refuse=%v warning=%q", refuse, warning)
 	}
 
-	// Inconclusive probe: proceed, but warn — don't block a privileged install on a
-	// transient launchctl failure; the doctor check and the flock are the safety nets.
+	// Inconclusive probe: the install continues with a warning, because a brief
+	// launchctl failure shouldn't stop an install.
 	refuse, warning = perUserAgentGuard(op, target, launchd.Indeterminate)
 	if refuse != nil {
 		t.Errorf("an inconclusive probe must NOT block install, got %v", refuse)

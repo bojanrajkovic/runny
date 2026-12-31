@@ -1,8 +1,7 @@
-// Package launchd probes whether a launchd job is registered, via a bounded
-// `launchctl print`. It is the shared home for the registration probe used by
-// both `runnyd -doctor` (the competing-registration check) and `runnyctl
-// install-daemon` (the per-user-agent guard) — the no-unbounded-operations
-// invariant applied to a local launchctl exec.
+// Package launchd checks whether a launchd job is registered. It runs
+// `launchctl print` with a time limit. `runnyctl install-daemon` uses it to look
+// for a per-user agent, and internal/sysdaemon uses it to look for the daemon's
+// own job.
 package launchd
 
 import (
@@ -23,8 +22,8 @@ const (
 	Registered
 )
 
-// probeTimeout bounds one `launchctl print`: a wedged launchd must not hang the
-// caller (a doctor suite, an install command).
+// probeTimeout limits one `launchctl print`, so that an install command doesn't
+// hang when launchd stops responding.
 const probeTimeout = 5 * time.Second
 
 // Runner runs `launchctl print <target>` and returns its combined output. A seam

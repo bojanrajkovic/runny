@@ -9,9 +9,8 @@
 //
 // TargetPath and TargetVersion return ok=false when they can't read or parse the
 // plist, or when the target is missing. TargetVersion also returns ok=false when
-// the target fails to run. A caller
-// then stays silent rather than warning wrongly — a false "you're behind" is
-// worse than no hint at all.
+// the target fails to run. A caller then stays silent rather than warning
+// wrongly — a false "you're behind" is worse than no hint at all.
 package respawn
 
 import (

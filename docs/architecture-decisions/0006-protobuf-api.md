@@ -18,5 +18,5 @@ The daemon and `runnyctl` are separate programs. They communicate through an API
 
 ## Consequences
 
-- `runnyctl` and the daemon can be different versions, so changes to the API must work with older clients and daemons.
+- `runnyctl` and the daemon can be different versions, so each must work with the previous release of the other.
 - Tools that only understand `go build` can't build packages that import the generated code.

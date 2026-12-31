@@ -258,8 +258,8 @@ func TestCheckDiskHeadroomImageAware(t *testing.T) {
 	}
 }
 
-// writeDaemonPlist writes a minimal LaunchDaemon plist pointing program as
-// ProgramArguments[0] and returns the path — the same fixture parseDeferralCheck
+// writeDaemonPlist writes a minimal launchd plist with program as
+// ProgramArguments[0] and returns the plist's path — the same fixture parseDeferralCheck
 // uses to resolve the respawn target via TargetPath.
 func writeDaemonPlist(t *testing.T, program string) string {
 	t.Helper()
@@ -363,44 +363,87 @@ func TestParseDeferralCheckNoResolvedTarget(t *testing.T) {
 	}
 }
 
-// An empty plist path is the non-system-daemon signal (deferralPlistPath returns
-// "" off the system home): deferral is system-daemon-only, so the original
-// config-parse failure must stand UNCHANGED — not the misleading
-// respawn-target-config (which would tell the operator to check a symlink that
-// has nothing to do with a per-user agent).
-func TestParseDeferralCheckNonSystemDaemon(t *testing.T) {
-	configParseFail := []socket.DoctorCheck{{Name: "config-parse", OK: false, Detail: "yaml: error"}}
-	alwaysOK := configTester(func(_ context.Context, _, _ string) bool { return true })
-	got := parseDeferralCheck(context.Background(), "", "", configParseFail, true, alwaysOK)
-	if len(got) != 1 || got[0].Name != "config-parse" {
-		t.Errorf("non-system daemon: got %+v, want the original config-parse failure unchanged", got)
+// On macOS, respawnPlistPath must return the path of the daemon's launchd plist.
+// On other platforms, it must return "", so that runnyd refuses an UpgradeReload.
+func TestRespawnPlistPath(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	cases := []struct {
+		name string
+		dir  home.Dir
+		want string
+	}{
+		{"system daemon", home.Dir(home.SystemHomeDir), sysdaemon.PlistPath()},
+		{
+			"per-user agent", home.Dir(filepath.Join(userHome, ".runny")),
+			filepath.Join(userHome, "Library", "LaunchAgents", sysdaemon.Label+".plist"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tc.want
+			if runtime.GOOS != "darwin" {
+				want = ""
+			}
+			if got := respawnPlistPath(tc.dir); got != want {
+				t.Errorf("respawnPlistPath(%q) = %q, want %q", tc.dir, got, want)
+			}
+		})
 	}
 }
 
-// deferralPlistPath yields a path to consult ONLY for the system daemon, and
-// only on a platform that has a respawn target at all. A per-user agent (any
-// other home) gets "", because the system daemon's plist, the only one that
-// runnyd reads, names the wrong binary for that agent. Off darwin every home
-// gets "" because no newer binary can be staged at the respawn path in the first
-// place (systemRespawnTargetPath).
-func TestDeferralPlistPath(t *testing.T) {
-	got := deferralPlistPath(home.Dir(home.SystemHomeDir))
-	if runtime.GOOS == "darwin" {
-		// The system-daemon path must be the SAME plist respawn.TargetPath then
-		// reads; asserting equality (not just non-empty) catches a drift between
-		// the path the gate hands out and the one launchd actually respawns from.
-		if want := sysdaemon.PlistPath(); got != want {
-			t.Errorf("system daemon: deferralPlistPath = %q, want %q", got, want)
+// When the running runnyd can't read the config, an UpgradeReload on a per-user
+// agent checks the config with the runnyd from the agent's plist. If the plist
+// doesn't exist, the UpgradeReload fails with the parse error.
+func TestUpgradeReloadPerUserAgent(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS supports UpgradeReload")
+	}
+	configPath := writeTestConfigFile(t, []byte("pools: [\n"))
+	upgradeReload := func(t *testing.T, userHome string) (socket.ReloadResult, *drainer) {
+		t.Helper()
+		d, _, _ := newTestDrainer(&stubSlot{st: jobSt})
+		var mu sync.Mutex
+		dir := home.Dir(filepath.Join(userHome, ".runny"))
+		return runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), dir, configPath, d, nil, "test", "", true), d
+	}
+
+	t.Run("new runnyd accepts the config", func(t *testing.T) {
+		userHome := t.TempDir()
+		t.Setenv("HOME", userHome)
+		newRunnyd := filepath.Join(userHome, "runnyd")
+		script := "#!/bin/sh\necho '{\"status\":\"ok\",\"errors\":[],\"warnings\":[]}'\n"
+		if err := os.WriteFile(newRunnyd, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
 		}
-	} else if got != "" {
-		// The regression assertion for the hang: a non-empty path here is what
-		// drained a Windows fleet and then held the exit forever, re-consulting a
-		// file that could never exist.
-		t.Errorf("system daemon on %s: deferralPlistPath = %q, want empty", runtime.GOOS, got)
-	}
-	if got := deferralPlistPath(home.Dir("/Users/someone/.runny")); got != "" {
-		t.Errorf("per-user agent: deferralPlistPath = %q, want empty", got)
-	}
+		plistPath := filepath.Join(userHome, "Library", "LaunchAgents", sysdaemon.Label+".plist")
+		if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(writeDaemonPlist(t, newRunnyd), plistPath); err != nil {
+			t.Fatal(err)
+		}
+
+		res, d := upgradeReload(t, userHome)
+		if !res.Accepted {
+			t.Fatalf("reload refused: %+v", res.FailedChecks)
+		}
+		if !d.deferConfigParse.Load() {
+			t.Error("deferConfigParse = false, want true when the new runnyd accepts the config")
+		}
+	})
+
+	t.Run("no plist", func(t *testing.T) {
+		userHome := t.TempDir()
+		t.Setenv("HOME", userHome)
+		res, d := upgradeReload(t, userHome)
+		if res.Accepted || len(res.FailedChecks) != 1 || res.FailedChecks[0].Name != "config-parse" {
+			t.Errorf("got accepted=%v checks=%+v, want a config-parse failure", res.Accepted, res.FailedChecks)
+		}
+		if d.deferConfigParse.Load() {
+			t.Error("deferConfigParse = true, want false when the plist doesn't exist")
+		}
+	})
 }
 
 // exitConfigVerdict: the authority is whichever binary respawns. A normal drain
@@ -577,28 +620,5 @@ func TestMakeDoctorConfigDrift(t *testing.T) {
 	write([]byte("pools: [\n"))
 	if c := drift(); c.OK || c.Detail == "" {
 		t.Errorf("broken file not flagged with the parse error: %+v", c)
-	}
-}
-
-// TestSystemRespawnTargetPathIsDarwinOnly pins the platform statement both the
-// parse deferral and the UpgradeReload refusal read. An empty path off darwin
-// is not a missing feature: a running executable cannot be replaced in place
-// there, so no newer binary can be staged at the respawn path. When this
-// returned a darwin plist path unconditionally, an UpgradeReload against a
-// Windows system daemon drained the fleet and then held the exit forever,
-// because the exit gate kept re-consulting a file that could never exist.
-func TestSystemRespawnTargetPathIsDarwinOnly(t *testing.T) {
-	got := systemRespawnTargetPath()
-	if runtime.GOOS == "darwin" {
-		if got == "" {
-			t.Fatal("darwin must name a respawn target; the parse deferral has nothing to consult without it")
-		}
-		if got != sysdaemon.PlistPath() {
-			t.Errorf("systemRespawnTargetPath() = %q, want the LaunchDaemon plist %q", got, sysdaemon.PlistPath())
-		}
-		return
-	}
-	if got != "" {
-		t.Errorf("systemRespawnTargetPath() = %q on %s, want empty — a non-empty path here re-arms the drain-and-hang", got, runtime.GOOS)
 	}
 }

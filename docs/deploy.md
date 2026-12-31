@@ -331,6 +331,17 @@ If the new version needs a setting that the old version doesn't recognize, run `
 
 Until you upgrade the daemon, `runnyctl` prints a reminder whenever it connects to an older release.
 
+### macOS per-user agent
+
+Run the same commands as for a system daemon, but without `sudo`:
+
+```sh
+brew upgrade runny
+runnyctl upgrade-daemon
+```
+
+`upgrade-daemon` checks the config and waits for running jobs, as [macOS system daemon](#macos-system-daemon) describes.
+
 ### Windows service
 
 **`choco upgrade` ends any running job.** First, let the slots finish, as [Stopping or restarting the daemon](#stopping-or-restarting-the-daemon) describes. Then upgrade from an elevated prompt:

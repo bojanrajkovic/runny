@@ -37,26 +37,11 @@ func execConfigTest(ctx context.Context, targetPath, configPath string) bool {
 	return v.Status == home.VerdictOK || v.Status == home.VerdictWarn
 }
 
-// deferralPlistPath returns the file naming the respawn target to consult for
-// parse-deferral, or "" when there is none to consult -- either because this is
-// not the system daemon, or because the platform has no staged-newer-binary
-// state at all (systemRespawnTargetPath). Only the system daemon can defer:
-// runnyd reads the respawn target only from the system daemon's plist, which
-// names the wrong binary for a per-user agent. respawn.TargetVersion checks the
-// home for the same reason. An empty path is the non-system signal
-// parseDeferralCheck reads to leave the failure unchanged.
-func deferralPlistPath(dir home.Dir) string {
-	if dir.String() != home.SystemHomeDir {
-		return ""
-	}
-	return systemRespawnTargetPath()
-}
-
 // parseableByRespawnTarget returns true when the binary launchd would respawn
 // the daemon as (read from plistPath, symlinks re-resolved NOW) accepts
-// configPath via -test-config. ok=false when the respawn target can't be
-// resolved — not the system daemon, no plist, missing symlink — in which case
-// the caller keeps the strict own-parse hold.
+// configPath via -test-config. It returns false when it can't resolve the
+// respawn target, for example because the plist or a symlink is missing. The
+// caller then rejects the reload or keeps the drained daemon running.
 func parseableByRespawnTarget(ctx context.Context, plistPath, configPath string, test configTester) bool {
 	path, ok := respawn.TargetPath(plistPath)
 	if !ok {
@@ -74,11 +59,6 @@ func parseableByRespawnTarget(ctx context.Context, plistPath, configPath string,
 // has an actionable error. When not deferred or the failure is not a lone
 // config-parse, failed is returned unchanged.
 //
-// An empty plistPath means the daemon is not the system daemon (deferralPlistPath
-// returned "" off the system home): deferral is system-daemon-only, so the
-// original config-parse failure stands unchanged — not the respawn-target-config
-// synthetic, which would point a per-user agent at an irrelevant symlink.
-//
 // ponytail: the respawn target's -test-config gates the LOCAL startup-blockers
 // (localConfigChecks: key parse, guest-cap, namespace, image-ref) but NOT the
 // network ones startup also hard-fails on (runner-perm, image-resolve,
@@ -90,7 +70,7 @@ func parseableByRespawnTarget(ctx context.Context, plistPath, configPath string,
 // "alive" refused than respawned. The network checks are point-in-time anyway
 // (valid at gate-time, dead at runtime), so the FSM, not the gate, is the real net.
 func parseDeferralCheck(ctx context.Context, configPath, plistPath string, failed []socket.DoctorCheck, deferred bool, test configTester) []socket.DoctorCheck {
-	if !deferred || plistPath == "" || len(failed) != 1 || failed[0].Name != "config-parse" {
+	if !deferred || len(failed) != 1 || failed[0].Name != "config-parse" {
 		return failed
 	}
 	if parseableByRespawnTarget(ctx, plistPath, configPath, test) {

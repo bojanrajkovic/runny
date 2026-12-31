@@ -447,15 +447,12 @@ func (c *ctl) debug(ctx context.Context, slot, pubkeyFile string, hold time.Dura
 	// config-derived (reconcile_interval + secure_ssh). A hardcoded value
 	// shorter than it makes the daemon outlive the client: the operator is told
 	// "nothing injected" while the FSM installs the key. Read the daemon's own
-	// computed wait from GetStatus and add slack; fall back to a generous
-	// default only when talking to a daemon that predates the field.
-	clientWait := 135 * time.Second
-	if st, err := c.client.GetStatus(ctx, &runnyv1.GetStatusRequest{}); err == nil {
-		if w := st.GetInjectHandlerWait().AsDuration(); w > 0 {
-			clientWait = w + 10*time.Second
-		}
+	// computed wait from GetStatus and add slack.
+	st, err := c.client.GetStatus(ctx, &runnyv1.GetStatusRequest{})
+	if err != nil {
+		return err
 	}
-	dctx, cancel := context.WithTimeout(ctx, clientWait)
+	dctx, cancel := context.WithTimeout(ctx, st.GetInjectHandlerWait().AsDuration()+10*time.Second)
 	defer cancel()
 	req := &runnyv1.InjectDebugKeyRequest{
 		Slot: slot, PublicKey: string(keyBytes), Reason: reason,
@@ -671,11 +668,7 @@ func (c *ctl) renderCycle(rec *runnyv1.CycleRecord) {
 		if a == "debug-session.log" {
 			note = " (ANSI stripped; plain text)"
 		}
-		if dir := rec.GetCycleDir(); dir != "" {
-			fmt.Fprintf(c.out, "  artifact: %s/%s%s\n", dir, a, note)
-		} else {
-			fmt.Fprintf(c.out, "  artifact: %s (in the cycle dir under ~/.runny/cycles)%s\n", a, note)
-		}
+		fmt.Fprintf(c.out, "  artifact: %s/%s%s\n", rec.GetCycleDir(), a, note)
 	}
 }
 
@@ -709,9 +702,6 @@ func (c *ctl) renderChecks(checks []*runnyv1.DoctorCheck) int {
 func (c *ctl) prune(ctx context.Context, apply bool) error {
 	resp, err := c.client.Prune(ctx, &runnyv1.PruneRequest{Apply: apply})
 	if err != nil {
-		if status.Code(err) == codes.Unimplemented {
-			return fmt.Errorf("daemon does not support prune — restart runnyd to pick up the new version")
-		}
 		return err
 	}
 	if c.json {

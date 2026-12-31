@@ -106,7 +106,7 @@ By default, `runnyctl` doesn't limit the whole drain, because a job can run for 
 
 A running daemon can't tell whether a newer version will accept its config. `runnyd -test-config <path>` asks the new binary instead. It checks the file, the GitHub App's private key, the image names, the macOS guest limit, and the runner name length. All of these checks are local, so `-test-config` works during a GitHub outage. On macOS, the reload that follows also contacts GitHub and the image registry, and the daemon rejects it if either check fails.
 
-`-test-config` prints JSON that `runnyctl` reads. Keep the format stable, because `runnyctl` and `runnyd` can be different versions:
+`-test-config` prints JSON that `runnyctl` reads. Keep the format stable, because `runnyctl` and `runnyd` can be different versions. Each must work with the previous release of the other. The output looks like this:
 
 ```json
 { "status": "warn", "errors": [], "warnings": [{ "kind": "…", "message": "…" }] }

@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"os/user"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -68,17 +67,6 @@ func TestStatusToProtoCarriesWedgedAndDetail(t *testing.T) {
 	}
 	if pb.GetImage() != st.Image || pb.GetImageDigest() != st.ImageDigest {
 		t.Errorf("image fields dropped: image=%q digest=%q", pb.GetImage(), pb.GetImageDigest())
-	}
-}
-
-// The pause/resume command acknowledgement must reach the wire,
-// preserving order and multiplicity so the client's membership check holds.
-func TestStatusToProtoCarriesRecentAppliedCommandIDs(t *testing.T) {
-	pb := statusToProto(statemachine.Status{
-		Slot: "mac-1", RecentAppliedCommandIDs: []string{"cmd-abc", "cmd-def"},
-	})
-	if got := pb.GetRecentAppliedCommandIds(); !slices.Equal(got, []string{"cmd-abc", "cmd-def"}) {
-		t.Errorf("recent_applied_command_ids dropped: %q", got)
 	}
 }
 
@@ -594,31 +582,6 @@ func TestCommandsFailWhenSlotNotAccepting(t *testing.T) {
 	}
 }
 
-// The echoed command id is bounded: the daemon appends every applied id to a
-// slot's history, so an oversized id is rejected (InvalidArgument) before it can
-// reach the slot — a malformed or hostile client must not amplify into unbounded
-// per-slot memory. A UUID-sized id, and the empty "don't track" id, both pass.
-func TestCommandIDLengthIsBounded(t *testing.T) {
-	c := dial(t, newTestServer(testSlots("mac-1"), nil, nil, nil))
-
-	oversized := strings.Repeat("x", maxCommandIDLen+1)
-	if _, err := c.Pause(t.Context(), &runnyv1.PauseRequest{Slot: "mac-1", CommandId: oversized}); status.Code(err) != codes.InvalidArgument {
-		t.Errorf("Pause with oversized command_id: code = %v, want InvalidArgument", status.Code(err))
-	}
-	if _, err := c.Resume(t.Context(), &runnyv1.ResumeRequest{Slot: "mac-1", CommandId: oversized}); status.Code(err) != codes.InvalidArgument {
-		t.Errorf("Resume with oversized command_id: code = %v, want InvalidArgument", status.Code(err))
-	}
-
-	// A UUID-sized id (the real client's payload) and the empty id are accepted.
-	uuid := "550e8400-e29b-41d4-a716-446655440000"
-	if _, err := c.Pause(t.Context(), &runnyv1.PauseRequest{Slot: "mac-1", CommandId: uuid}); err != nil {
-		t.Errorf("Pause with UUID command_id: %v", err)
-	}
-	if _, err := c.Resume(t.Context(), &runnyv1.ResumeRequest{Slot: "mac-1", CommandId: ""}); err != nil {
-		t.Errorf("Resume with empty command_id: %v", err)
-	}
-}
-
 // Commands accept what status displays: a full runner name resolves to its
 // embedded slot, current cycle or stale.
 func TestCommandsResolveRunnerName(t *testing.T) {
@@ -746,9 +709,11 @@ func TestReloadAcceptedCarriesVerdictFields(t *testing.T) {
 	}
 }
 
-// The respawn-convergence fingerprint must reach a client over the wire: a
-// non-empty per-process boot_id, the loaded config hash, the drain progress
-// counter and held flag, and protocol_version >= 2 to gate them.
+// A client uses these fields to follow a reload, so GetStatus must return them:
+//   - a non-empty per-process boot_id
+//   - the loaded config hash
+//   - the drain progress counter and the held flag
+//   - a protocol_version of at least 2, which means that the daemon reports the others
 func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	srv.ConfigSHA256 = "deadbeef"
@@ -887,8 +852,8 @@ func TestSnapshotCarriesDraining(t *testing.T) {
 	}
 }
 
-// The daemon must advertise the wire protocol version so a client can decide
-// whether to rely on pause/resume command acknowledgement.
+// The daemon must report the wire protocol version so that runnyctl can warn
+// when the daemon's version is older than its own.
 func TestSnapshotCarriesProtocolVersion(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	if got := srv.snapshot().GetProtocolVersion(); got != versioncore.WireProtocolVersion {
@@ -1202,36 +1167,31 @@ func TestRecycleLogsOperator(t *testing.T) {
 	})
 }
 
-// Pause logs on acceptance, carrying command_id only when the client sent one.
-func TestPauseLogsOperatorWithCommandID(t *testing.T) {
+// Pause logs the operator after the slot accepts the command.
+func TestPauseLogsOperator(t *testing.T) {
 	ring := captureDaemonLog(t)
 	stubUsername(t, "bob")
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
-	if _, err := srv.Pause(asOperator(t.Context(), 503), &runnyv1.PauseRequest{
-		Slot: "mac-1", CommandId: "cmd-abc",
-	}); err != nil {
+	if _, err := srv.Pause(asOperator(t.Context(), 503), &runnyv1.PauseRequest{Slot: "mac-1"}); err != nil {
 		t.Fatal(err)
 	}
 	wantOperatorLine(t, ring, "operator pause", map[string]string{
-		"slot": "mac-1", "operator_uid": "503", "operator_user": "bob", "command_id": "cmd-abc",
+		"slot": "mac-1", "operator_uid": "503", "operator_user": "bob",
 	})
 }
 
-// Resume logs after the post-enqueue drain re-check passes; an empty
-// command_id stays off the line entirely.
-func TestResumeLogsOperatorWithoutCommandID(t *testing.T) {
+// Resume logs the operator after it enqueues the command and confirms that the
+// daemon still isn't draining.
+func TestResumeLogsOperator(t *testing.T) {
 	ring := captureDaemonLog(t)
 	stubUsername(t, "bob")
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	if _, err := srv.Resume(asOperator(t.Context(), 503), &runnyv1.ResumeRequest{Slot: "mac-1"}); err != nil {
 		t.Fatal(err)
 	}
-	e := wantOperatorLine(t, ring, "operator resume", map[string]string{
+	wantOperatorLine(t, ring, "operator resume", map[string]string{
 		"slot": "mac-1", "operator_uid": "503", "operator_user": "bob",
 	})
-	if _, present := e.Attrs["command_id"]; present {
-		t.Error("empty command_id must stay off the log line")
-	}
 }
 
 // An unreadable peer cred logs operator_uid="unknown" — never fabricated,

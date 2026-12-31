@@ -8,11 +8,9 @@ import (
 	"testing"
 
 	"howett.net/plist"
-
-	"github.com/bojanrajkovic/runny/internal/home"
 )
 
-// writePlist writes a minimal LaunchDaemon plist whose ProgramArguments[0] is
+// writePlist writes a minimal launchd plist whose ProgramArguments[0] is
 // program, returning its path.
 func writePlist(t *testing.T, dir string, program ...string) string {
 	t.Helper()
@@ -154,14 +152,5 @@ func TestTargetPathQuietCases(t *testing.T) {
 				t.Errorf("ok=true (%q), want quiet (ok=false)", p)
 			}
 		})
-	}
-}
-
-// A daemon that is not the system daemon (a per-user agent at ~/.runny) has no
-// LaunchDaemon plist to read — out of scope, so it stays quiet without touching
-// the filesystem.
-func TestTargetVersionPerUserQuiet(t *testing.T) {
-	if v, ok := TargetVersion(context.Background(), home.Dir("/Users/someone/.runny")); ok {
-		t.Errorf("per-user home returned ok=true (%q), want quiet", v)
 	}
 }

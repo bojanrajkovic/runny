@@ -3,14 +3,14 @@
 // os.Executable() on the running process returns the path it was STARTED from,
 // which after a `brew upgrade` is the OLD cellar binary even though the stable
 // opt-symlink now points at the NEW one. So the respawn target is read from the
-// daemon's own LaunchDaemon plist (ProgramArguments[0]) and its symlinks are
+// daemon's own launchd plist (ProgramArguments[0]) and its symlinks are
 // re-resolved NOW — never from os.Executable, which would always report the
 // running version and so could never detect that a newer binary is on disk.
 //
-// Every unresolved case fails QUIET (ok=false): not the system daemon, no plist,
-// an unreadable or malformed plist, a vanished target, a failed exec. A caller
-// then stays silent rather than warning wrongly — a false "you're behind" is
-// worse than no hint at all.
+// TargetPath and TargetVersion return ok=false when they can't read or parse the
+// plist, or when the target is missing. TargetVersion also returns ok=false when
+// the target fails to run. A caller then stays silent rather than warning
+// wrongly — a false "you're behind" is worse than no hint at all.
 package respawn
 
 import (
@@ -22,9 +22,6 @@ import (
 	"time"
 
 	"howett.net/plist"
-
-	"github.com/bojanrajkovic/runny/internal/home"
-	"github.com/bojanrajkovic/runny/internal/sysdaemon"
 )
 
 // versionTimeout bounds the `<target> -version` exec: a wedged or hung child
@@ -49,15 +46,11 @@ func ExecRunner(ctx context.Context, path string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// TargetVersion resolves the binary launchd would respawn the daemon at home as
-// and reads its raw version string. ok=false (stay quiet) when the respawn
-// target can't be resolved or read, and for any daemon except the system daemon,
-// because this package reads only the system daemon's plist.
-func TargetVersion(ctx context.Context, h home.Dir) (version string, ok bool) {
-	if h.String() != home.SystemHomeDir {
-		return "", false
-	}
-	return targetVersion(ctx, sysdaemon.PlistPath(), ExecRunner)
+// TargetVersion runs the binary that launchd would start from the plist at
+// plistPath, and returns the version string that the binary prints. It returns
+// ok=false when it can't find or run the binary.
+func TargetVersion(ctx context.Context, plistPath string) (version string, ok bool) {
+	return targetVersion(ctx, plistPath, ExecRunner)
 }
 
 func targetVersion(ctx context.Context, plistPath string, run Runner) (string, bool) {
@@ -72,7 +65,7 @@ func targetVersion(ctx context.Context, plistPath string, run Runner) (string, b
 	return v, true
 }
 
-// TargetPath reads ProgramArguments[0] from a LaunchDaemon plist and
+// TargetPath reads ProgramArguments[0] from a launchd plist and
 // re-resolves its symlinks NOW. The EvalSymlinks is the whole point: the plist
 // names a stable opt-symlink (so `brew upgrade` need not rewrite the plist), and
 // resolving it at read time yields the CURRENTLY-installed binary, which is what

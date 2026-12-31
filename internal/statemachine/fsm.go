@@ -222,13 +222,6 @@ type Deps struct {
 type Command struct {
 	Kind   CommandKind
 	Reason string
-	// ID is the client's opaque correlation id for CmdPause/CmdResume (a
-	// random UUID from PauseRequest/ResumeRequest.command_id). setPaused
-	// appends it to Status.RecentAppliedCommandIDs when the command applies,
-	// so the client can confirm THIS command by membership. Empty for
-	// daemon-internal re-issues (the drainer) and older clients; an empty id
-	// is never recorded (see setPaused).
-	ID string
 	// CancelJob applies to CmdRecycle only: consent to cancel a RUNNING job
 	// (decision 14). runnyctl sets it via its --force guard after observing
 	// JOB. Without it, a mid-job recycle disarms any debug hold and the job
@@ -319,20 +312,13 @@ type Status struct {
 	// RunnerVersion is the asset filename of the actions-runner tarball
 	// ensured this cycle (e.g. "actions-runner-osx-arm64-2.320.0.tar.gz");
 	// empty before ENSURE_IMAGE completes and in BACKOFF.
-	RunnerVersion string
-	Paused        bool
-	// RecentAppliedCommandIDs is a bounded, oldest-evicted history of the
-	// IDENTIFIED pause/resume Command.IDs the FSM has applied for this slot. The
-	// control surface confirms a pending pause/resume by membership, so
-	// concurrent clients don't clobber each other's acknowledgement the way a
-	// single last-applied scalar would. An id-less internal re-issue appends
-	// nothing, so a client's id persists across unrelated status snapshots.
-	RecentAppliedCommandIDs []string
-	ConsecutiveFailures     uint32
-	BackoffSeconds          int64
-	VM                      cycle.VMInfo
-	Job                     *cycle.JobInfo
-	LastFailure             string
+	RunnerVersion       string
+	Paused              bool
+	ConsecutiveFailures uint32
+	BackoffSeconds      int64
+	VM                  cycle.VMInfo
+	Job                 *cycle.JobInfo
+	LastFailure         string
 	// Detail is the current state's live annotation (pull progress etc).
 	Detail string
 	// Wedged: the guest survived force-stop and still occupies a
@@ -346,12 +332,6 @@ type Status struct {
 	// armed: the slot will enter DEBUG (not teardown) at job end. Cleared the
 	// instant the hold is disarmed or DEBUG/TEARDOWN is entered.
 	DebugHoldArmed bool
-	// ActiveCycleStates is the ordered list of states that have already
-	// completed in the current in-flight cycle. Populated on each state
-	// transition (the new-state snapshot carries all prior completed states);
-	// cleared when the slot enters BACKOFF. The current state is State +
-	// StateEntered — it is not included here.
-	ActiveCycleStates []cycle.StateRecord
 }
 
 // Slot drives one runner slot's lifecycle.
@@ -486,7 +466,6 @@ func (s *Slot) backoffWait(ctx context.Context) error {
 		st.RunnerVersion = ""
 		st.VM = cycle.VMInfo{}
 		st.Job = nil
-		st.ActiveCycleStates = nil
 	})
 	// Drain any command stranded by the previous cycle's TEARDOWN (the one
 	// consumer-less window) BEFORE arming the timer. A plain CmdRecycle left
@@ -525,9 +504,9 @@ drain:
 func (s *Slot) handleIdleCommand(cmd Command) {
 	switch cmd.Kind {
 	case CmdPause:
-		s.setPaused(true, cmd.ID)
+		s.setPaused(true)
 	case CmdResume:
-		s.setPaused(false, cmd.ID)
+		s.setPaused(false)
 	case CmdRecycle:
 		// Nothing to recycle while idle.
 	case CmdDebugKey:
@@ -547,8 +526,8 @@ func (s *Slot) isPaused() bool {
 
 // setPaused applies a pause/resume and republishes the slot status; see
 // statusCell.setPaused.
-func (s *Slot) setPaused(p bool, cmdID string) {
-	s.cell.setPaused(p, cmdID)
+func (s *Slot) setPaused(p bool) {
+	s.cell.setPaused(p)
 }
 
 func (s *Slot) currentBackoff() time.Duration {

@@ -54,7 +54,7 @@ func (c *ctl) reloadWait(ctx context.Context, reason string, opts waitOpts) erro
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 
-	fmt.Fprintln(c.err, "validating config against startup checks (network checks may take up to a minute)…")
+	fmt.Fprintln(c.err, "validating config (network checks may take up to a minute)…")
 	rctx, rcancel := context.WithTimeout(ctx, reloadTimeout)
 	resp, err := c.client.Reload(rctx, &runnyv1.ReloadRequest{Reason: reason})
 	rcancel()

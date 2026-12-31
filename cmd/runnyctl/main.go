@@ -773,9 +773,9 @@ func (c *ctl) pause(ctx context.Context, slot string) error {
 }
 
 func (c *ctl) reload(ctx context.Context, reason string) error {
-	// The preflight re-runs every startup check synchronously; without this
-	// line a slow registry reads as a hang.
-	fmt.Fprintln(os.Stderr, "validating config against startup checks (network checks may take up to a minute)…")
+	// The daemon responds only after it finishes every check, including the network
+	// checks. Without this line, a slow registry looks like a hang.
+	fmt.Fprintln(os.Stderr, "validating config (network checks may take up to a minute)…")
 	resp, err := c.client.Reload(ctx, &runnyv1.ReloadRequest{Reason: reason})
 	if err != nil {
 		return err
@@ -822,7 +822,7 @@ func (c *ctl) renderReload(resp *runnyv1.ReloadResponse) error {
 	warn()
 	c.renderChecks(resp.GetFailedChecks())
 	if d := resp.GetDraining(); d != "" {
-		fmt.Fprintf(c.out, "WARNING: the daemon is already draining (%s) and the respawn WILL load this invalid config. Fix it with `runnyctl edit-config` before the drain finishes, or the daemon will crash-loop when it respawns. If that happens, check launchd.err.log and run `runnyd -doctor`.\n", d)
+		fmt.Fprintf(c.out, "WARNING: the daemon is already draining (%s) and the respawn WILL load this invalid config. Fix it with `runnyctl edit-config` before the drain finishes. Otherwise, either the daemon stays up with every slot paused, or it restarts and its slots fail. Run `runnyctl status` to see which one happened.\n", d)
 	}
 	return fmt.Errorf("reload refused: the new config failed validation; the running daemon is unchanged")
 }

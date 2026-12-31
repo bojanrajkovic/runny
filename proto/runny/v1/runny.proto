@@ -23,15 +23,16 @@ service RunnyService {
   rpc Resume(ResumeRequest) returns (ResumeResponse);
   // Render a slot's most recent cycles: the timeline behind "why is it like this".
   rpc Why(WhyRequest) returns (WhyResponse);
-  // Re-run startup validation on demand.
+  // Run every check, including the GitHub, registry, and disk checks that
+  // startup skips.
   rpc Doctor(DoctorRequest) returns (DoctorResponse);
-  // Validate the on-disk config with the same checks a cold start applies,
-  // then drain every slot to stable idle (running jobs finish first) and
-  // exit for a launchd respawn on the new config. Refused — with the
-  // failing checks and the running daemon untouched — when the new config
-  // would not survive startup validation. Runs (and reports) validation
-  // even while a drain is already in progress: the imminent respawn loads
-  // the on-disk file regardless, so the verdict matters most then.
+  // Run every check against the on-disk config, then drain every slot to
+  // stable idle (running jobs finish first) and exit, so that launchd starts
+  // a new daemon with the new config. If a check fails, the daemon rejects
+  // the reload, returns the failed checks, and keeps running. A failed
+  // local-network or competing-registration check only adds a warning to the
+  // response. The daemon runs the checks even if it's already draining,
+  // because the next daemon loads the on-disk file whatever the result.
   rpc Reload(ReloadRequest) returns (ReloadResponse);
   // Inject an operator public key into a slot's live guest. In LISTENING:
   // freeze the slot in DEBUG (runner verifiably killed, no jobs, no

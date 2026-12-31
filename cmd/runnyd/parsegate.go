@@ -9,10 +9,10 @@ import (
 
 // exitConfigVerdict checks the config file before the drained daemon exits,
 // because the next daemon process loads whatever is on disk. If the file doesn't
-// parse or fails a local startup check, exitConfigVerdict returns false and the
-// reason. The daemon then stays up instead of restarting in a loop with no
-// socket. exitConfigVerdict skips the GitHub and registry checks, so a short
-// GitHub or registry outage can't stop the drained daemon from restarting.
+// parse or fails localConfigChecks, which startup also runs, exitConfigVerdict
+// returns false and the reason. The daemon then stays up instead of restarting in a
+// loop with no socket. Startup and exitConfigVerdict both skip the GitHub and
+// registry checks, so an outage can't stop the drained daemon from restarting.
 func exitConfigVerdict(log *slog.Logger, configPath, prefix, acceptedSHA string) (bool, string) {
 	cfg, sha, err := home.LoadConfigSHA(configPath)
 	if err != nil {

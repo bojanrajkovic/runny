@@ -1555,82 +1555,9 @@ func TestPauseHoldsInBackoff(t *testing.T) {
 	cancel()
 }
 
-// A pause/resume carrying a command id publishes it as the acknowledgement,
-// and an id-less daemon-internal re-issue must not clobber it.
-func TestPauseResumeAcknowledgeCommandID(t *testing.T) {
-	h := newHarness(t, nil)
-	h.images.maxCalls = 0 // unlimited cycles; we drive it to paused BACKOFF
-	h.images.err = errors.New("keep failing so we cycle fast")
-	cancel := h.start(t)
-	defer cancel()
-
-	h.waitState(t, StateBackoff)
-
-	waitAck := func(want func(Status) bool, desc string) {
-		t.Helper()
-		deadline := time.After(3 * time.Second)
-		for {
-			if want(h.slot.Status()) {
-				return
-			}
-			select {
-			case <-deadline:
-				st := h.slot.Status()
-				t.Fatalf("never %s (paused=%v recent_applied=%q)", desc, st.Paused, st.RecentAppliedCommandIDs)
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	}
-
-	// Pause with an id records it.
-	h.slot.Command(Command{Kind: CmdPause, ID: "pause-1"})
-	waitAck(func(s Status) bool { return s.Paused && slices.Contains(s.RecentAppliedCommandIDs, "pause-1") },
-		"acknowledged pause id pause-1")
-
-	// An id-less re-issue (the drainer saturates paused slots with re-pauses)
-	// must NOT append — an empty id is never recorded, and a coalesced status
-	// stream must keep carrying the identified id so the client still confirms.
-	h.slot.Command(Command{Kind: CmdPause})
-	time.Sleep(200 * time.Millisecond)
-	if ids := h.slot.Status().RecentAppliedCommandIDs; !slices.Equal(ids, []string{"pause-1"}) {
-		t.Fatalf("id-less re-issue altered acknowledgement history: got %q, want [pause-1]", ids)
-	}
-
-	// Resume with a fresh id appends it; the prior pause id stays in history.
-	h.slot.Command(Command{Kind: CmdResume, ID: "resume-1"})
-	waitAck(func(s Status) bool { return !s.Paused && slices.Contains(s.RecentAppliedCommandIDs, "resume-1") },
-		"acknowledged resume id resume-1")
-	if ids := h.slot.Status().RecentAppliedCommandIDs; !slices.Equal(ids, []string{"pause-1", "resume-1"}) {
-		t.Fatalf("history lost an id: got %q, want [pause-1 resume-1]", ids)
-	}
-}
-
-// appendBounded keeps at most cap entries, evicting oldest-first, and never
-// mutates a slice a prior snapshot already holds.
-func TestAppendBoundedEvictsOldest(t *testing.T) {
-	var ids []string
-	for i := range 20 {
-		ids = appendBounded(ids, fmt.Sprintf("id-%d", i), recentCommandIDCap)
-	}
-	if len(ids) != recentCommandIDCap {
-		t.Fatalf("len = %d, want %d", len(ids), recentCommandIDCap)
-	}
-	if ids[0] != "id-4" || ids[recentCommandIDCap-1] != "id-19" {
-		t.Fatalf("window = %q, want [id-4 .. id-19]", ids)
-	}
-
-	// A snapshot taken before a further append must keep its own backing array.
-	snap := appendBounded([]string{"a", "b"}, "c", recentCommandIDCap)
-	_ = appendBounded(snap, "d", recentCommandIDCap)
-	if !slices.Equal(snap, []string{"a", "b", "c"}) {
-		t.Fatalf("a later append mutated a prior snapshot: %q", snap)
-	}
-}
-
-// A pause issued in a running state (the inline switch path, not the BACKOFF
-// idle handler) publishes its command id immediately, even though the pause
-// itself only takes hold at the next BACKOFF.
-func TestPauseInListeningAcknowledgesCommandID(t *testing.T) {
+// A pause sent during LISTENING sets Paused in the status immediately, even
+// though the slot keeps running until the next BACKOFF.
+func TestPauseInListeningShowsInStatus(t *testing.T) {
 	h := newHarness(t, nil)
 	cancel := h.start(t)
 	defer cancel()
@@ -1639,15 +1566,18 @@ func TestPauseInListeningAcknowledgesCommandID(t *testing.T) {
 	h.proc.say(markerListening)
 	h.waitState(t, StateListening)
 
-	h.slot.Command(Command{Kind: CmdPause, ID: "listen-pause"})
+	h.slot.Command(Command{Kind: CmdPause})
 	deadline := time.After(2 * time.Second)
 	for {
-		if slices.Contains(h.slot.Status().RecentAppliedCommandIDs, "listen-pause") {
+		if st := h.slot.Status(); st.Paused {
+			if st.State != StateListening {
+				t.Errorf("state = %s when Paused became true, want LISTENING", st.State)
+			}
 			return
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("LISTENING pause never acknowledged id: got %q", h.slot.Status().RecentAppliedCommandIDs)
+			t.Fatal("Status().Paused was still false 2s after the pause")
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -2086,71 +2016,6 @@ func TestCloneClearsStaleVMDir(t *testing.T) {
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Errorf("CLONE left a stale vms/<slot>/ file in place (stat err=%v); it must clear the dir before cloning", err)
 	}
-}
-
-// ActiveCycleStates must accumulate completed states in the live snapshot and
-// clear when the slot enters BACKOFF between cycles.
-func TestActiveCycleStatesAccumulate(t *testing.T) {
-	h := newHarness(t, nil)
-	cancel := h.start(t)
-	_ = cancel
-
-	// ENSURE_IMAGE completes → CLONE enters; the snapshot at CLONE must carry
-	// ENSURE_IMAGE as a completed state.
-	cloneSt := h.waitState(t, StateClone)
-	if n := len(cloneSt.ActiveCycleStates); n != 1 {
-		t.Errorf("at CLONE: ActiveCycleStates has %d entries, want 1 (ENSURE_IMAGE)", n)
-	} else if cloneSt.ActiveCycleStates[0].State != string(StateEnsureImage) {
-		t.Errorf("at CLONE: ActiveCycleStates[0].State = %q, want ENSURE_IMAGE", cloneSt.ActiveCycleStates[0].State)
-	} else if cloneSt.ActiveCycleStates[0].Left.IsZero() {
-		t.Error("at CLONE: completed ENSURE_IMAGE record has zero Left timestamp")
-	}
-
-	// By LISTENING many states have completed; every completed state has
-	// non-zero Left (set when the state finished running).
-	h.proc.say(markerListening)
-	listSt := h.waitState(t, StateListening)
-	for _, sr := range listSt.ActiveCycleStates {
-		if sr.Left.IsZero() {
-			t.Errorf("ActiveCycleStates[%s].Left is zero — state was recorded incomplete", sr.State)
-		}
-	}
-	// All states up to (but not including) LISTENING must be present, exactly
-	// once each. Count is tied to the expected list so it doesn't need updating
-	// when a new state is added — only the membership slice below does.
-	wantBeforeListening := []State{StateEnsureImage, StateClone, StateBoot, StateAwaitIP, StateAwaitSSH, StateSecureSSH, StateMintJIT, StateProvision}
-	stateNames := make(map[string]bool, len(listSt.ActiveCycleStates))
-	for _, sr := range listSt.ActiveCycleStates {
-		stateNames[sr.State] = true
-	}
-	if n := len(listSt.ActiveCycleStates); n != len(wantBeforeListening) {
-		t.Errorf("at LISTENING: ActiveCycleStates has %d entries, want %d (one per pre-LISTENING state)", n, len(wantBeforeListening))
-	}
-	for _, want := range wantBeforeListening {
-		if !stateNames[string(want)] {
-			t.Errorf("ActiveCycleStates missing %s at LISTENING entry", want)
-		}
-	}
-
-	// TEARDOWN snapshot must carry all states completed before teardown
-	// (everything up through JOB). A regression in teardown's clone would
-	// silently drop entries.
-	h.proc.say("Running job: active-cycle-test")
-	h.waitState(t, StateJob)
-	h.proc.say("Job active-cycle-test completed with result: Succeeded")
-	h.proc.exit(0)
-	teardownSt := h.waitState(t, StateTeardown)
-	if n := len(teardownSt.ActiveCycleStates); n == 0 {
-		t.Error("TEARDOWN snapshot has empty ActiveCycleStates — completedBeforeTeardown was not set")
-	}
-
-	// BACKOFF must clear the slice entirely.
-	backoffSt := h.waitState(t, StateBackoff)
-	if len(backoffSt.ActiveCycleStates) != 0 {
-		t.Errorf("BACKOFF snapshot has %d ActiveCycleStates, want 0", len(backoffSt.ActiveCycleStates))
-	}
-	cancel()
-	<-h.runDone
 }
 
 func TestRunnerNameShape(t *testing.T) {

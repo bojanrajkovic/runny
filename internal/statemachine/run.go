@@ -78,21 +78,15 @@ func (c *run) setState(state State, mut func(*Status)) {
 	setStatus(c.cell, c.deps.Log, c.name, c.deps.Pool, state, mut)
 }
 
-// beginStep opens one FSM step: publishes the state transition (with the
-// completed-states snapshot) under mut, emits StepEntered, and opens the
-// StateRecord. The returned ctx carries the step's obs scope; the returned
-// finish stamps outcome/error, appends to rec.States, and emits StepLeft.
+// beginStep opens one FSM step. It publishes the new state, with mut's changes
+// applied to the status, then emits StepEntered and opens the StateRecord. The
+// returned ctx carries the step's obs scope; the returned finish stamps
+// outcome/error, appends to rec.States, and emits StepLeft.
 // finish is idempotent — a second call is a no-op, so a select-loop that
 // calls it on every exit path never double-appends a StateRecord.
 func (c *run) beginStep(ctx context.Context, state State, mut func(*Status)) (context.Context, func(cycle.Outcome, string)) {
 	ctx = obs.WithStep(ctx, string(state))
-	completed := slices.Clone(c.rec.States)
-	c.setState(state, func(st *Status) {
-		st.ActiveCycleStates = completed
-		if mut != nil {
-			mut(st)
-		}
-	})
+	c.setState(state, mut)
 	obs.Emit(ctx, obs.Event{Kind: obs.KindStepEntered, StepInfo: &obs.StepEvent{}})
 	sr := cycle.StateRecord{State: string(state), Entered: time.Now()}
 	var done bool
@@ -189,9 +183,9 @@ func (c *run) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
 				case CmdRecycle:
 					ccancel(fmt.Errorf("%w: %s", errOperatorRecycle, cmd.Reason))
 				case CmdPause:
-					c.cell.setPaused(true, cmd.ID)
+					c.cell.setPaused(true)
 				case CmdResume:
-					c.cell.setPaused(false, cmd.ID)
+					c.cell.setPaused(false)
 				case CmdDebugKey:
 					// Boot-path states have no usable hardened guest yet:
 					// reply and do nothing.
@@ -600,9 +594,9 @@ func (c *run) listenAndRunJob(ctx context.Context) (bool, State, error) {
 				finishListening(cycle.OutcomeOK, "")
 				return false, StateListening, fmt.Errorf("%w: %s", errOperatorRecycle, cmd.Reason)
 			case CmdPause:
-				c.cell.setPaused(true, cmd.ID) // takes effect at next BACKOFF
+				c.cell.setPaused(true) // takes effect at next BACKOFF
 			case CmdResume:
-				c.cell.setPaused(false, cmd.ID)
+				c.cell.setPaused(false)
 			case CmdDebugKey:
 				// The LISTENING freeze (§5.1).
 				done, racedLine, hstate, herr := c.freezeForDebug(ctx, cmd, finishListening)
@@ -798,13 +792,13 @@ func (c *run) watchJob(jctx, cctx context.Context) (bool, error) {
 		case cmd := <-c.cmds:
 			switch cmd.Kind {
 			case CmdPause:
-				c.cell.setPaused(true, cmd.ID)
+				c.cell.setPaused(true)
 				if c.arm.armed { // disarm NOW + audit + clear status (decision 19)
 					c.auditDisarm(cctx, "slot paused", slog.LevelError)
 					c.clearArmedStatus(jobDetail(c.rec))
 				}
 			case CmdResume:
-				c.cell.setPaused(false, cmd.ID)
+				c.cell.setPaused(false)
 			case CmdRecycle:
 				if cmd.CancelJob {
 					if c.arm.armed { // cancel consent destroys the job AND the armed hold
@@ -1250,9 +1244,9 @@ func (c *run) holdForDebug(ctx context.Context, holdUntil time.Time) (State, err
 				finish(cycle.OutcomeOK, "")
 				return StateDebug, fmt.Errorf("%w: %s", errOperatorRecycle, cmd.Reason)
 			case CmdPause:
-				c.cell.setPaused(true, cmd.ID) // holds in the NEXT BACKOFF; the hold itself untouched
+				c.cell.setPaused(true) // holds in the NEXT BACKOFF; the hold itself untouched
 			case CmdResume:
-				c.cell.setPaused(false, cmd.ID)
+				c.cell.setPaused(false)
 			case CmdDebugKey:
 				if ended := c.debugReArm(ctx, cmd, hold, secureSSH, finish); ended {
 					return StateDebug, fmt.Errorf("debug hold install: %w", errDebugInjectFailed)

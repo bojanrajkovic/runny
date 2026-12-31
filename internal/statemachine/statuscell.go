@@ -87,39 +87,15 @@ func (c *statusCell) isPaused() bool {
 	return c.paused
 }
 
-// recentCommandIDCap bounds the per-slot applied-command history. Generous
-// relative to the client's confirm→catch window: an id only needs to survive
-// from the snapshot that carries it until the client polls, so a handful is
-// plenty, and the cap exists only to keep an always-paused slot's history
-// from growing without bound.
-const recentCommandIDCap = 16
-
-// setPaused applies a pause/resume and republishes the slot status. cmdID is
-// the applying command's correlation id (empty for daemon-internal
-// re-issues); a non-empty id is appended to Status.RecentAppliedCommandIDs so
-// the control surface can confirm that specific command by membership. An
-// empty cmdID appends nothing, so a coalesced status stream never drops a
-// client's acknowledgement out of the history.
-func (c *statusCell) setPaused(p bool, cmdID string) {
+// setPaused applies a pause/resume and republishes the slot status.
+func (c *statusCell) setPaused(p bool) {
 	c.mu.Lock()
 	c.paused = p
 	c.status.Paused = p
-	if cmdID != "" {
-		c.status.RecentAppliedCommandIDs = appendBounded(c.status.RecentAppliedCommandIDs, cmdID, recentCommandIDCap)
-	}
 	snap := c.status
 	fns := slices.Clone(c.onChange)
 	c.mu.Unlock()
 	c.notify(fns, snap)
-}
-
-// appendBounded returns ids with id appended, retaining at most limit entries
-// (oldest evicted). slices.Clone always allocates a fresh backing array, even
-// when the sliced region is the full input, so a status value already
-// snapshotted under the lock keeps its own stable slice — a later append must
-// not mutate an array a prior snapshot still references.
-func appendBounded(ids []string, id string, limit int) []string {
-	return append(slices.Clone(ids[max(0, len(ids)-limit+1):]), id)
 }
 
 // failureCount returns the current failure streak.

@@ -19,14 +19,9 @@ import (
 // import — rather than in internal/socket, so runnyctl need not pull in
 // internal/socket's much heavier dependency graph (statemachine, cgo/vz) just
 // to read one constant. Bump it when the daemon gains a feature a client must
-// detect before relying on it. Version 1 introduced pause/resume command
-// acknowledgement (SlotStatus.recent_applied_command_ids): a client confirms a
-// pause/resume from the command id only against a daemon advertising >= 1.
-// Version 2 introduced reload-convergence confirmation (boot_id,
-// config_sha256, drain_seq, exit_held): a reload-following client confirms
-// the respawn by boot_id flip + config hash only against a daemon advertising
-// >= 2, and otherwise falls back to daemon_started and warns it cannot
-// verify.
+// detect before relying on it. In version 2, the daemon reports boot_id,
+// config_sha256, drain_seq, and exit_held. Clients use these fields to follow
+// a reload and to confirm that the new process loaded the right config.
 const WireProtocolVersion uint32 = 2
 
 var coreRE = regexp.MustCompile(`^\d+\.\d+\.\d+`)

@@ -78,26 +78,6 @@ type DrainState struct {
 	Seq uint64
 }
 
-// maxCommandIDLen bounds the optional pause/resume command id the client echoes
-// back for acknowledgement. A UUID is 36 characters. The id needs a limit
-// because the daemon appends every applied id to the slot's
-// recent_applied_command_ids history — an unbounded id from a malformed or
-// hostile client (the socket is a trust boundary: every client is equal and
-// unprivileged) would amplify into unbounded per-slot memory. Empty is allowed
-// and means "don't track this command".
-const maxCommandIDLen = 128
-
-// validateCommandID rejects an oversized echoed command id before it can reach a
-// slot's history. It is an argument check, so it runs ahead of any state gate
-// (e.g. the drain gate): a malformed request is InvalidArgument regardless of
-// daemon state.
-func validateCommandID(id string) error {
-	if len(id) > maxCommandIDLen {
-		return status.Errorf(codes.InvalidArgument, "command_id is %d bytes; the limit is %d", len(id), maxCommandIDLen)
-	}
-	return nil
-}
-
 // PruneItem is one artifact the prune planner has identified for reclaim.
 type PruneItem struct {
 	Path   string
@@ -564,16 +544,6 @@ func logOperatorCommand(ctx context.Context, verb, slot string, attrs ...any) {
 	slog.Info("operator "+verb, append(args, attrs...)...)
 }
 
-// commandIDAttr renders the optional echoed command id as log attrs: present
-// only when the client sent one, so the line joins to
-// recent_applied_command_ids without empty-string noise.
-func commandIDAttr(id string) []any {
-	if id == "" {
-		return nil
-	}
-	return []any{"command_id", id}
-}
-
 func (s *Server) Recycle(ctx context.Context, req *runnyv1.RecycleRequest) (*runnyv1.RecycleResponse, error) {
 	slot, err := s.command(req.GetSlot(), statemachine.Command{
 		Kind: statemachine.CmdRecycle, Reason: req.GetReason(),
@@ -587,17 +557,14 @@ func (s *Server) Recycle(ctx context.Context, req *runnyv1.RecycleRequest) (*run
 }
 
 func (s *Server) Pause(ctx context.Context, req *runnyv1.PauseRequest) (*runnyv1.PauseResponse, error) {
-	if err := validateCommandID(req.GetCommandId()); err != nil {
-		return nil, err
-	}
 	// A full command buffer (the drainer saturates non-converged slots with
 	// re-issued pause+recycle pairs) must surface as an error, never a silent
 	// drop reported as success — the silent-failure-proofness invariant.
-	slot, err := s.command(req.GetSlot(), statemachine.Command{Kind: statemachine.CmdPause, ID: req.GetCommandId()})
+	slot, err := s.command(req.GetSlot(), statemachine.Command{Kind: statemachine.CmdPause})
 	if err != nil {
 		return nil, err
 	}
-	logOperatorCommand(ctx, "pause", slot, commandIDAttr(req.GetCommandId())...)
+	logOperatorCommand(ctx, "pause", slot)
 	resp := &runnyv1.PauseResponse{}
 	// Pause during a drain is allowed (idempotent; the drain wants slots
 	// paused anyway) but the operator must learn it is in-memory: the
@@ -610,9 +577,6 @@ func (s *Server) Pause(ctx context.Context, req *runnyv1.PauseRequest) (*runnyv1
 }
 
 func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runnyv1.ResumeResponse, error) {
-	if err := validateCommandID(req.GetCommandId()); err != nil {
-		return nil, err
-	}
 	// A resume mid-drain would silently fight the drainer (which re-issues
 	// pause until convergence); refuse with the cause instead. The gate read
 	// and the command enqueue are not atomic: drainer.Start can set d.reason
@@ -620,7 +584,7 @@ func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runny
 	if d := s.drainState().Reason; d != "" {
 		return nil, status.Errorf(codes.FailedPrecondition, "daemon is draining: %s; resume after the respawn", d)
 	}
-	slot, err := s.command(req.GetSlot(), statemachine.Command{Kind: statemachine.CmdResume, ID: req.GetCommandId()})
+	slot, err := s.command(req.GetSlot(), statemachine.Command{Kind: statemachine.CmdResume})
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +597,7 @@ func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runny
 		return nil, status.Errorf(codes.FailedPrecondition, "daemon is draining: %s; resume after the respawn", d)
 	}
 	// After the undo re-check: a raced-and-undone resume never claims applied.
-	logOperatorCommand(ctx, "resume", slot, commandIDAttr(req.GetCommandId())...)
+	logOperatorCommand(ctx, "resume", slot)
 	return &runnyv1.ResumeResponse{}, nil
 }
 
@@ -903,22 +867,21 @@ var stateToProto = map[statemachine.State]runnyv1.SlotState{
 
 func statusToProto(st statemachine.Status) *runnyv1.SlotStatus {
 	out := &runnyv1.SlotStatus{
-		Slot:                    st.Slot,
-		State:                   stateToProto[st.State],
-		StateEntered:            timestamppb.New(st.StateEntered),
-		CycleId:                 st.CycleID,
-		RunnerName:              st.RunnerName,
-		Image:                   st.Image,
-		ImageDigest:             st.ImageDigest,
-		RunnerVersion:           st.RunnerVersion,
-		Paused:                  st.Paused,
-		ConsecutiveFailures:     st.ConsecutiveFailures,
-		BackoffSeconds:          st.BackoffSeconds,
-		LastFailure:             st.LastFailure,
-		Detail:                  st.Detail,
-		Wedged:                  st.Wedged,
-		DebugHoldArmed:          st.DebugHoldArmed,
-		RecentAppliedCommandIds: st.RecentAppliedCommandIDs,
+		Slot:                st.Slot,
+		State:               stateToProto[st.State],
+		StateEntered:        timestamppb.New(st.StateEntered),
+		CycleId:             st.CycleID,
+		RunnerName:          st.RunnerName,
+		Image:               st.Image,
+		ImageDigest:         st.ImageDigest,
+		RunnerVersion:       st.RunnerVersion,
+		Paused:              st.Paused,
+		ConsecutiveFailures: st.ConsecutiveFailures,
+		BackoffSeconds:      st.BackoffSeconds,
+		LastFailure:         st.LastFailure,
+		Detail:              st.Detail,
+		Wedged:              st.Wedged,
+		DebugHoldArmed:      st.DebugHoldArmed,
 	}
 	if !st.DebugHoldExpires.IsZero() {
 		out.DebugHoldExpires = timestamppb.New(st.DebugHoldExpires)
@@ -932,7 +895,6 @@ func statusToProto(st statemachine.Status) *runnyv1.SlotStatus {
 			OperatorKeys: st.Job.OperatorKeys,
 		}
 	}
-	out.ActiveCycleStates = stateRecordsToProto(st.ActiveCycleStates)
 	return out
 }
 

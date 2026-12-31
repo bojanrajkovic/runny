@@ -182,24 +182,9 @@ message SlotStatus {
   // (e.g. "actions-runner-osx-arm64-2.320.0.tar.gz"); set when ENSURE_IMAGE
   // completes, empty before that and in BACKOFF. Empty from older daemons.
   string runner_version = 18;
-  // Completed states from the current in-flight cycle, in entry order.
-  // Populated when each state finishes; empty in BACKOFF and from older
-  // daemons. The current state is state+state_entered (not included here):
-  // clients render it as a live clock. Left is always set; outcome is "ok",
-  // "error", or "deadline" (never "warn" — that lands only on the teardown
-  // record, which is not surfaced here, only in CycleRecord.states).
-  repeated StateRecord active_cycle_states = 19;
-  // A bounded, recent-first-evicted history of the command_ids the daemon has
-  // actually APPLIED for this slot (PauseRequest.command_id /
-  // ResumeRequest.command_id). The client confirms a pending pause/resume by
-  // membership: its id is present iff that specific command applied. A history
-  // rather than a scalar so concurrent clients (and a fast second command on
-  // the same slot) don't clobber each other's acknowledgement — last-writer
-  // on a single field would lose every id but the most recent. Only IDENTIFIED
-  // commands are recorded: a daemon-internal re-issue (empty id) appends
-  // nothing. Empty from a daemon that has applied no identified command yet,
-  // and from daemons predating protocol_version >= 1.
-  repeated string recent_applied_command_ids = 20;
+  // Don't reuse these numbers. A client from an earlier release may still read the old fields.
+  reserved 19, 20;
+  reserved "active_cycle_states", "recent_applied_command_ids";
 }
 
 message GetStatusRequest {}
@@ -276,11 +261,7 @@ message GetStatusResponse {
   google.protobuf.Duration inject_handler_wait = 5;
   // Monotonic wire-contract version, bumped when the daemon gains a feature a
   // client must detect before relying on it. 0 from any daemon predating this
-  // field. Pause/resume command acknowledgement (recent_applied_command_ids)
-  // requires >= 1: a client confirms pause/resume from the command id only
-  // when the daemon advertises >= 1, and otherwise treats the command as
-  // applied-but-unconfirmable rather than confirming from slot state.
-  // Reload-convergence confirmation (boot_id, config_sha256, drain_seq,
+  // field. Reload-convergence confirmation (boot_id, config_sha256, drain_seq,
   // exit_held below) requires >= 2: against an older daemon a reload-following
   // client falls back to daemon_started as the respawn discriminator and warns
   // that it cannot positively confirm the config.
@@ -361,13 +342,9 @@ message RecycleResponse {}
 
 message PauseRequest {
   string slot = 1;
-  // Opaque, client-generated correlation id (a random UUID). The daemon
-  // appends it to SlotStatus.recent_applied_command_ids once this command is
-  // applied, letting the client confirm THIS pause rather than inferring
-  // confirmation from the slot happening to be paused. Empty from older
-  // clients and from daemon-internal re-issues; the daemon never records
-  // empty.
-  string command_id = 2;
+  // Don't reuse this number. A client from an earlier release may still send the old field.
+  reserved 2;
+  reserved "command_id";
 }
 
 message PauseResponse {
@@ -379,9 +356,9 @@ message PauseResponse {
 
 message ResumeRequest {
   string slot = 1;
-  // See PauseRequest.command_id: opaque client-generated correlation id,
-  // appended to SlotStatus.recent_applied_command_ids when this resume applies.
-  string command_id = 2;
+  // Don't reuse this number. A client from an earlier release may still send the old field.
+  reserved 2;
+  reserved "command_id";
 }
 
 message ResumeResponse {}

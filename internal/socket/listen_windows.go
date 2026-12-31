@@ -53,6 +53,10 @@ const clientAccessMask = 0x12019B
 // operator.
 const systemPipeSDDLFormat = "O:BAD:(A;;FA;;;%s)(A;;0x%x;;;AU)"
 
+// checkCallers says whether a system daemon checks the caller on every call. It's
+// true here because any authenticated user can open the system daemon's pipe.
+const checkCallers = true
+
 // pipeBufferBytes sizes the pipe's kernel input/output buffers. A zero-buffer
 // (winio's default) pipe makes every client WriteFile rendezvous with the
 // server reader — the write does not complete until the server has read every

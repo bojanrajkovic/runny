@@ -4,7 +4,7 @@
 
 ## Context
 
-The daemon checks who is calling ([ADR-0025](0025-per-rpc-operator-revocation.md)) and records it. That code used numeric user IDs. Windows identifies accounts with a security identifier (SID), which is text. Windows also has no direct way to ask who is on the other end of a Unix socket.
+The daemon records who is calling. On Windows, it also checks that the caller is an operator ([ADR-0025](0025-operator-access-at-install.md)). The code for both steps used numeric user IDs. Windows identifies accounts with a security identifier (SID), which is text. Windows also has no direct way to ask who is on the other end of a Unix socket.
 
 ## Decision
 
@@ -14,7 +14,7 @@ The daemon checks who is calling ([ADR-0025](0025-per-rpc-operator-revocation.md
 
 **The access list is the one on the daemon's folder.** `install-daemon` adds one entry there for the operator, and Windows updates the files below it. The daemon ignores built-in and service accounts in that list. Windows reports the daemon's own account as a normal user, so without this check the daemon would count itself as an operator.
 
-**Any logged-in user can open the system daemon's pipe, but the daemon checks the caller on every call.** On macOS, the socket's file permissions also keep other users out. The pipe lets every logged-in user connect, so Windows relies on the daemon's check. A user's own daemon accepts only its owner.
+**Any logged-in user can open the system daemon's pipe, but the daemon checks the caller on every call.** On macOS, the socket's file permissions keep other users out, so the daemon doesn't need this check. A user's own daemon accepts only its owner.
 
 ## Rejected alternatives
 

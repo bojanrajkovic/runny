@@ -233,6 +233,24 @@ func recoveryStream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, 
 // the socket's access list.
 const aclOpTimeout = 10 * time.Second
 
+// logOperators logs the accounts on homeDir's access list. It logs an account's ID
+// if the account has no name.
+func logOperators(homeDir string) {
+	ops, err := opacl.List(homeDir)
+	if err != nil {
+		slog.Error("could not read the operators from the home directory's access list", "home_dir", homeDir, "err", err)
+		return
+	}
+	names := make([]string, len(ops))
+	for i, op := range ops {
+		names[i] = op.User
+		if op.User == "" {
+			names[i] = op.ID
+		}
+	}
+	slog.Info("operators on the home directory's access list", "home_dir", homeDir, "operators", names)
+}
+
 // Serve listens on the platform control channel (a unix socket on darwin, a
 // named pipe on windows — see the per-platform listen) until ctx ends.
 func (s *Server) Serve(ctx context.Context, socketPath string) error {
@@ -247,12 +265,19 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	// operators still needs to come up and say so in its log, and root and the
 	// service account reach it regardless.
 	sctx, scancel := bounded.WithTimeout(ctx, aclOpTimeout)
-	if err := opacl.StampSocket(sctx, s.HomeDir.String(), socketPath); err != nil && s.IsSystemDaemon {
-		slog.Error("could not grant the current operators access to the control socket; they will be refused at connect until this is fixed",
-			"socket", socketPath, "err", err)
-	}
+	err = opacl.StampSocket(sctx, s.HomeDir.String(), socketPath)
 	scancel()
-	gate := newOperatorGate(s.IsSystemDaemon, s.HomeDir.String())
+	if s.IsSystemDaemon {
+		if err != nil {
+			slog.Error("could not grant the current operators access to the control socket; they will be refused at connect until this is fixed",
+				"socket", socketPath, "err", err)
+		} else {
+			// Log in the background, because looking up the operators' names
+			// can block on a directory service.
+			go logOperators(s.HomeDir.String())
+		}
+	}
+	gate := newOperatorGate(checkCallers && s.IsSystemDaemon, s.HomeDir.String())
 	unaryChain := []grpc.UnaryServerInterceptor{recoveryUnary}
 	streamChain := []grpc.StreamServerInterceptor{recoveryStream}
 	if gate != nil {

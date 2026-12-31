@@ -1,11 +1,10 @@
-//go:build darwin
-
 package socket
 
 import (
 	"context"
 	"os/exec"
 	"os/user"
+	"runtime"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -47,15 +46,23 @@ func TestOperatorGateUnarmedWhenNotSystemDaemon(t *testing.T) {
 // The gate must accept root without reading the access list, because root isn't on
 // it.
 func TestOperatorGateRootAlwaysPasses(t *testing.T) {
-	g := newOperatorGate(true, t.TempDir())
+	g := &operatorGate{homeDir: t.TempDir()}
 	if err := g.check(asOperator(t.Context(), 0)); err != nil {
 		t.Fatalf("check(uid 0) = %v, want nil", err)
 	}
 }
 
-func TestOperatorGateRefusesUnidentifiedCaller(t *testing.T) {
-	g := newOperatorGate(true, t.TempDir())
+func TestOperatorGateRejectsUnidentifiedCaller(t *testing.T) {
+	g := &operatorGate{homeDir: t.TempDir()}
 	err := g.check(t.Context()) // no peer in the context
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("code = %v, want PermissionDenied", status.Code(err))
+	}
+}
+
+func TestOperatorGateRejectsAccountNotOnTheList(t *testing.T) {
+	g := &operatorGate{homeDir: t.TempDir()}
+	err := g.check(asOperatorID(t.Context(), "S-1-5-21-1111111111-2222222222-3333333333-1001"))
 	if status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("code = %v, want PermissionDenied", status.Code(err))
 	}
@@ -64,8 +71,11 @@ func TestOperatorGateRefusesUnidentifiedCaller(t *testing.T) {
 // The gate reads the access list on every call, so a change to the list applies
 // to the caller's next call without a new connection.
 func TestOperatorGateFollowsTheAccessList(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("this test edits a macOS access list")
+	}
 	homeDir := t.TempDir()
-	g := newOperatorGate(true, homeDir)
+	g := &operatorGate{homeDir: homeDir}
 	ctx := asOperatorID(t.Context(), granteeID(t))
 
 	expect := func(when string, want codes.Code) {

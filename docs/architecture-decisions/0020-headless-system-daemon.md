@@ -29,7 +29,7 @@ macOS gives that permission automatically to any daemon that launchd starts from
 
 - **`sudo brew services`.** It runs the daemon as root. Homebrew has no way to choose another account.
 - **A fixed user ID for `_runny`.** Another account on the host might already have it. The installer picks a free one.
-- **A group for operators.** The daemon checks each caller's access, so it would have to ask the directory service every time.
+- **A group for operators.** On Windows, the daemon checks the caller on every call, so it would have to ask the directory service every time.
 - **A network stack inside the daemon.** It would avoid the permission entirely, but macOS already grants the permission to a system daemon.
 
 ## Consequences

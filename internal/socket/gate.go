@@ -20,9 +20,9 @@ type operatorGate struct {
 }
 
 // newOperatorGate returns a gate for homeDir's access list, or nil if the daemon
-// shouldn't check callers. It returns nil when armed is false, because a per-user
-// daemon has no access list. It also returns nil when peerCredSupported is false,
-// because the gate would then reject every caller.
+// shouldn't check callers. Set armed to true only for a system daemon on a
+// platform where checkCallers is true. newOperatorGate also returns nil when
+// peerCredSupported is false, because the gate would then reject every caller.
 func newOperatorGate(armed bool, homeDir string) *operatorGate {
 	if !armed || !peerCredSupported {
 		return nil
@@ -50,7 +50,8 @@ func (g *operatorGate) check(ctx context.Context) error {
 		return status.Errorf(codes.PermissionDenied, "operator check: reading the operators' access list: %v", err)
 	}
 	if !ok {
-		return status.Error(codes.PermissionDenied, "operator check: the calling account is not an operator")
+		return status.Error(codes.PermissionDenied, "your account isn't an operator of this daemon. "+
+			"To become an operator, run `runnyctl install-daemon --operator <your account>` from an elevated prompt")
 	}
 	return nil
 }

@@ -51,12 +51,14 @@ An operator is an account that can send commands to the daemon. **An operator ha
 
 To remove an operator:
 
-- **On macOS,** run `sudo runnyctl install-daemon` again. It clears the list of operators, and then adds only the new one.
+- **On macOS,** run `sudo runnyctl install-daemon` again. It clears the list of operators, adds only the new one, and restarts the daemon. If you edit the folder's access list yourself, the change takes effect the next time the daemon starts.
 - **On Windows,** installing again keeps the earlier operators. Instead, run `icacls C:\ProgramData\runny /remove:g <account>` from an elevated prompt. The daemon rejects that account's next command. If the account is already following logs or status, that stream stays open until the daemon restarts.
 
-You can't lock out root on macOS, or an elevated administrator on Windows.
+On macOS, root and the daemon's own account, `_runny`, always have access. On Windows, elevated administrators always have access.
 
-The daemon asks the operating system who is calling, so a client can't fake its identity. [ADR-0025](architecture-decisions/0025-per-rpc-operator-revocation.md) and [ADR-0027](architecture-decisions/0027-windows-operator-identity.md) explain the checks on each platform.
+On macOS, the permissions on the daemon's socket stop everyone else from connecting. On Windows, any logged-in user can connect, so the daemon checks the caller's identity on every call. The identity comes from the operating system, so a client can't fake it. [ADR-0025](architecture-decisions/0025-operator-access-at-install.md) and [ADR-0027](architecture-decisions/0027-windows-operator-identity.md) explain why the platforms differ.
+
+When a system daemon starts, it logs the accounts on its list of operators.
 
 On Windows, clients connect to the daemon through a named pipe. While the daemon is stopped, another program can create a pipe with the same name. The daemon then fails to start and logs an error. `runnyctl` checks the pipe's owner before it sends anything, and disconnects if the owner is wrong.
 

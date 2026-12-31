@@ -78,8 +78,7 @@ const maxACLOperators = 1024
 // the raw uids as decimal strings (os/user.User.Uid's platform-native
 // convention), skipping the per-entry user.LookupId resolution List does —
 // that resolution is display-only and the sole NSS-backed (potentially
-// slow) part of List. HasID calls ListIDs on every RPC that the
-// daemon checks, so ListIDs must not wait for a directory service.
+// slow) part of List.
 func ListIDs(homeDir string) ([]string, error) {
 	cpath := C.CString(homeDir)
 	defer C.free(unsafe.Pointer(cpath))

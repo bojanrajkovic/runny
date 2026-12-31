@@ -4,6 +4,7 @@ go_library(
     name = "socket",
     srcs = [
         "config.go",
+        "gate.go",
         "listen_unix.go",
         "listen_windows.go",
         "peercred.go",
@@ -11,7 +12,6 @@ go_library(
         "peercred_other.go",
         "peercred_windows.go",
         "registry.go",
-        "revocation.go",
         "socket.go",
     ],
     importpath = "github.com/bojanrajkovic/runny/internal/socket",
@@ -53,11 +53,11 @@ go_test(
     name = "socket_test",
     srcs = [
         "config_test.go",
+        "gate_test.go",
         "listen_windows_test.go",
         "peercred_test.go",
         "peercred_windows_test.go",
         "registry_test.go",
-        "revocation_test.go",
         "socket_test.go",
         "watchdog_test.go",
     ],
@@ -66,6 +66,7 @@ go_test(
         "//internal/cycle",
         "//internal/home",
         "//internal/logring",
+        "//internal/opacl",
         "//internal/statemachine",
         "//internal/versioncore",
         "//proto/runny/v1:runny",
@@ -79,12 +80,6 @@ go_test(
         "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_x_crypto//ssh",
     ] + select({
-        "@rules_go//go/platform:darwin": [
-            "//internal/opacl",
-        ],
-        "@rules_go//go/platform:ios": [
-            "//internal/opacl",
-        ],
         "@rules_go//go/platform:windows": [
             "@com_github_microsoft_go_winio//:go-winio",
             "@org_golang_x_sys//windows",

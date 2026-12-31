@@ -709,9 +709,11 @@ func TestReloadAcceptedCarriesVerdictFields(t *testing.T) {
 	}
 }
 
-// The respawn-convergence fingerprint must reach a client over the wire: a
-// non-empty per-process boot_id, the loaded config hash, the drain progress
-// counter and held flag, and protocol_version >= 2 to gate them.
+// A client uses these fields to follow a reload, so GetStatus must return them:
+//   - a non-empty per-process boot_id
+//   - the loaded config hash
+//   - the drain progress counter and the held flag
+//   - a protocol_version of at least 2, which means that the daemon reports the others
 func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	srv.ConfigSHA256 = "deadbeef"

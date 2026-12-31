@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	runnyv1 "github.com/bojanrajkovic/runny/proto/runny/v1"
 )
@@ -22,12 +21,9 @@ const (
 )
 
 // respawnVerdict is the whole outcome taxonomy in one pure function; the table
-// pins each branch. The contract: a NON-NIL error means config drift (the
-// operator must act); everything else is success or a warn.
+// pins each branch. A NON-NIL error means config drift, which the operator must
+// fix. A nil error means success.
 func TestRespawnVerdict(t *testing.T) {
-	status := func(proto uint32, got string) *runnyv1.GetStatusResponse {
-		return &runnyv1.GetStatusResponse{ProtocolVersion: proto, ConfigSha256: got}
-	}
 	cases := []struct {
 		name        string
 		st          *runnyv1.GetStatusResponse
@@ -36,24 +32,19 @@ func TestRespawnVerdict(t *testing.T) {
 		substr      string
 	}{
 		{
-			name:   "proto<2 cannot verify the config — warn, not failure",
-			st:     status(1, ""),
-			substr: "does not report its running config hash",
-		},
-		{
 			name:    "config drift — the respawn loaded a different file",
-			st:      status(2, otherSHA),
+			st:      &runnyv1.GetStatusResponse{ConfigSha256: otherSHA},
 			wantErr: true,
 			substr:  "NOT the config you reloaded",
 		},
 		{
 			name:   "respawned on the validated config, clean",
-			st:     status(2, wantSHA),
+			st:     &runnyv1.GetStatusResponse{ConfigSha256: wantSHA},
 			substr: "reloaded: respawned on config",
 		},
 		{
 			name:        "respawned on the validated config but a job was in flight",
-			st:          status(2, wantSHA),
+			st:          &runnyv1.GetStatusResponse{ConfigSha256: wantSHA},
 			jobInFlight: true,
 			substr:      "went down with a job still running",
 		},
@@ -71,7 +62,7 @@ func TestRespawnVerdict(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("want success/warn, got err=%v", err)
+				t.Fatalf("want success, got err=%v", err)
 			}
 			if !strings.Contains(msg, tc.substr) {
 				t.Errorf("verdict = %q, want it to contain %q", msg, tc.substr)
@@ -84,7 +75,7 @@ func TestRespawnVerdict(t *testing.T) {
 // operator isn't surprised that a fresh reload is needed.
 func TestRespawnVerdictCarriesReDrain(t *testing.T) {
 	msg, err := respawnVerdict(&runnyv1.GetStatusResponse{
-		ProtocolVersion: 2, ConfigSha256: wantSHA, Draining: "wedged guest",
+		ConfigSha256: wantSHA, Draining: "wedged guest",
 	}, wantSHA, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -94,38 +85,13 @@ func TestRespawnVerdictCarriesReDrain(t *testing.T) {
 	}
 }
 
-// boot_id is the positive discriminator; daemon_started is only the pre-2
-// fallback. A nil timestamp must not read as a respawn.
 func TestBaselineIsSuccessor(t *testing.T) {
-	t0 := time.Now().Add(-time.Hour)
-	mk := func(boot string, started *time.Time) *runnyv1.GetStatusResponse {
-		r := &runnyv1.GetStatusResponse{BootId: boot}
-		if started != nil {
-			r.DaemonStarted = timestamppb.New(*started)
-		}
-		return r
+	base := baseline{bootID: "A"}
+	if base.isSuccessor(&runnyv1.GetStatusResponse{BootId: "A"}) {
+		t.Error("isSuccessor = true for the same boot_id, want false")
 	}
-	t1 := time.Now()
-	cases := []struct {
-		name string
-		base baseline
-		st   *runnyv1.GetStatusResponse
-		want bool
-	}{
-		{"boot_id flip = successor", baseline{bootID: "A"}, mk("B", nil), true},
-		{"same boot_id = same process", baseline{bootID: "A"}, mk("A", nil), false},
-		{"empty boot_id + no start = not yet proven", baseline{bootID: "A"}, mk("", nil), false},
-		{"downgrade: empty boot_id + changed start = successor", baseline{bootID: "A", started: t0}, mk("", &t1), true},
-		{"pre-2 fallback: changed start = successor", baseline{started: t0}, mk("", &t1), true},
-		{"pre-2 fallback: same start = same process", baseline{started: t0}, mk("", &t0), false},
-		{"pre-2 fallback: unset start does not prove a respawn", baseline{started: t0}, mk("", nil), false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.base.isSuccessor(tc.st); got != tc.want {
-				t.Errorf("isSuccessor = %v, want %v", got, tc.want)
-			}
-		})
+	if !base.isSuccessor(&runnyv1.GetStatusResponse{BootId: "B"}) {
+		t.Error("isSuccessor = false for a different boot_id, want true")
 	}
 }
 
@@ -180,10 +146,9 @@ func hangingStream(t *testing.T, results ...recvResult) *scriptedStream {
 
 func idleSnap(seq uint64) *runnyv1.GetStatusResponse {
 	return &runnyv1.GetStatusResponse{
-		BootId:          "A",
-		ProtocolVersion: 2, // drain_seq is a protocol-2 signal; the stall is too
-		DrainSeq:        seq,
-		Draining:        "config reload (rpc)",
+		BootId:   "A",
+		DrainSeq: seq,
+		Draining: "config reload (rpc)",
 		Slots: []*runnyv1.SlotStatus{
 			{Slot: "mac-1", State: runnyv1.SlotState_SLOT_STATE_BACKOFF, Paused: true},
 		},
@@ -249,35 +214,6 @@ func TestStreamDrainStallFiresOnWedgedSlot(t *testing.T) {
 	}
 }
 
-// A pre-2 daemon pins drain_seq at 0 — it has no progress signal — so the stall
-// must NOT fire against it, or it degrades into a wall-clock cap on a drain that
-// can validly run as long as any bounded state allows. streamDrain must keep
-// following until cancel.
-func TestStreamDrainStallDisabledForPreV2(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	snap := idleSnap(1)
-	snap.ProtocolVersion = 1 // supports Reload, predates the drain_seq signal
-	reader := startReader(ctx, hangingStream(t, recvResult{resp: snap}).Recv)
-	c := &ctl{client: &fakeFollowClient{}, out: &bytes.Buffer{}}
-	opts := testFollowOpts()
-	done := make(chan error, 1)
-	go func() {
-		err := c.streamDrain(ctx, reader, baseline{bootID: "A"}, opts, newFollowState(opts))
-		done <- err
-	}()
-	// Several stall windows must pass without errStalled.
-	select {
-	case err := <-done:
-		t.Fatalf("streamDrain returned %v; a pre-2 daemon has no progress signal and must not trip the stall", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	cancel()
-	if err := <-done; err != context.Canceled {
-		t.Fatalf("after cancel err = %v, want context.Canceled", err)
-	}
-}
-
 // The stall must be SUPPRESSED while any slot is still working an active state —
 // every cycle state is bounded daemon-side by its own per-state deadline (e.g.
 // PROVISION at 180s, twice the stall window), a duration budget (JOB), or a pull
@@ -331,7 +267,7 @@ func TestStreamDrainDiscardsForeignMidStreamSnapshot(t *testing.T) {
 	ctx := t.Context()
 	// baseline is the accepting process B; this A on a different config would, if
 	// mistaken for the respawn, report a false drift.
-	predecessor := &runnyv1.GetStatusResponse{BootId: "A", ProtocolVersion: 2, ConfigSha256: otherSHA}
+	predecessor := &runnyv1.GetStatusResponse{BootId: "A", ConfigSha256: otherSHA}
 	stream := &scriptedStream{results: []recvResult{
 		{resp: predecessor},
 		{err: io.EOF},
@@ -454,11 +390,11 @@ func TestFollowFlappingStreamStillStalls(t *testing.T) {
 func TestFollowDiscardsPreAcceptPredecessor(t *testing.T) {
 	ctx := t.Context()
 	// first: predecessor A, on a DIFFERENT config than the reload validated.
-	first := &runnyv1.GetStatusResponse{BootId: "A", ProtocolVersion: 2, ConfigSha256: otherSHA}
+	first := &runnyv1.GetStatusResponse{BootId: "A", ConfigSha256: otherSHA}
 	// The establish stream (opened against A) drops; the probe then finds the
 	// genuine respawn C, up on the validated config.
 	reader := startReader(ctx, (&scriptedStream{results: []recvResult{{err: io.EOF}}}).Recv)
-	respawn := &runnyv1.GetStatusResponse{BootId: "C", ProtocolVersion: 2, ConfigSha256: wantSHA}
+	respawn := &runnyv1.GetStatusResponse{BootId: "C", ConfigSha256: wantSHA}
 	fc := &fakeFollowClient{statusFn: func() (*runnyv1.GetStatusResponse, error) { return respawn, nil }}
 	c := &ctl{client: fc, out: &bytes.Buffer{}}
 	st, msg, err := c.follow(ctx, reader, func() {}, first, baseline{bootID: "B"}, wantSHA, testFollowOpts())
@@ -480,14 +416,14 @@ func TestFollowDiscardsPreAcceptPredecessor(t *testing.T) {
 // after that stream ends and a probe reaches the real process.
 func TestFollowDiscardsPrefetchedPredecessor(t *testing.T) {
 	ctx := t.Context()
-	first := &runnyv1.GetStatusResponse{BootId: "A", ProtocolVersion: 2, ConfigSha256: otherSHA}
-	prefetched := &runnyv1.GetStatusResponse{BootId: "A", ProtocolVersion: 2, ConfigSha256: otherSHA}
+	first := &runnyv1.GetStatusResponse{BootId: "A", ConfigSha256: otherSHA}
+	prefetched := &runnyv1.GetStatusResponse{BootId: "A", ConfigSha256: otherSHA}
 	// The pre-accept stream (opened against A) delivers the prefetched predecessor
 	// snapshot, then ends; the probe then finds the genuine respawn C.
 	reader := startReader(ctx, (&scriptedStream{results: []recvResult{
 		{resp: prefetched}, {err: io.EOF},
 	}}).Recv)
-	respawn := &runnyv1.GetStatusResponse{BootId: "C", ProtocolVersion: 2, ConfigSha256: wantSHA}
+	respawn := &runnyv1.GetStatusResponse{BootId: "C", ConfigSha256: wantSHA}
 	fc := &fakeFollowClient{statusFn: func() (*runnyv1.GetStatusResponse, error) { return respawn, nil }}
 	c := &ctl{client: fc, out: &bytes.Buffer{}}
 	st, msg, err := c.follow(ctx, reader, func() {}, first, baseline{bootID: "B"}, wantSHA, testFollowOpts())
@@ -513,7 +449,7 @@ func TestFollowReopenFailureDoesNotStartRespawnCap(t *testing.T) {
 	// while WatchStatus (the reopen) keeps failing.
 	reader := startReader(ctx, (&scriptedStream{results: []recvResult{{err: io.EOF}}}).Recv)
 	fc := &reopenFailClient{statusFn: func() (*runnyv1.GetStatusResponse, error) {
-		return &runnyv1.GetStatusResponse{BootId: "A", ProtocolVersion: 2}, nil
+		return &runnyv1.GetStatusResponse{BootId: "A"}, nil
 	}}
 	c := &ctl{client: fc, out: &bytes.Buffer{}}
 	opts := testFollowOpts()
@@ -582,7 +518,7 @@ func TestAwaitRespawnDetectsNewProcess(t *testing.T) {
 		if calls < 2 {
 			return &runnyv1.GetStatusResponse{BootId: "A"}, nil // old process still up
 		}
-		return &runnyv1.GetStatusResponse{BootId: "B", ProtocolVersion: 2, ConfigSha256: wantSHA}, nil
+		return &runnyv1.GetStatusResponse{BootId: "B", ConfigSha256: wantSHA}, nil
 	}}
 	c := &ctl{client: fc, out: &bytes.Buffer{}}
 	st, msg, err := c.awaitRespawn(t.Context(), baseline{bootID: "A"}, wantSHA, false, testFollowOpts())
@@ -611,7 +547,7 @@ func TestAwaitRespawnTimesOut(t *testing.T) {
 // respawn status when one was seen, omitted otherwise.
 func TestEmitReloadWaitSingleDocument(t *testing.T) {
 	accepted := &runnyv1.ReloadResponse{Accepted: true, ConfigSha256: wantSHA, AcceptingBootId: "A"}
-	respawn := &runnyv1.GetStatusResponse{ProtocolVersion: 2, ConfigSha256: wantSHA, BootId: "B"}
+	respawn := &runnyv1.GetStatusResponse{ConfigSha256: wantSHA, BootId: "B"}
 	t.Run("with respawn", func(t *testing.T) {
 		var buf bytes.Buffer
 		c := &ctl{client: &fakeFollowClient{}, json: true, out: &buf}

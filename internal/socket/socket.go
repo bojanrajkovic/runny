@@ -641,8 +641,7 @@ func (s *Server) Reload(ctx context.Context, req *runnyv1.ReloadRequest) (*runny
 // UpgradeReload is the upgrade-daemon verb: it may defer a config-parse failure
 // to the respawn target's -test-config when the running binary's own parser
 // rejects a forward-only config edit. A plain Reload cannot defer — the verb is
-// the access boundary. Pre-feature daemons (< this version) return Unimplemented,
-// which upgrade-daemon catches and surfaces as a clear operator message.
+// the access boundary.
 func (s *Server) UpgradeReload(ctx context.Context, req *runnyv1.ReloadRequest) (*runnyv1.ReloadResponse, error) {
 	if s.UpgradeReloadFn == nil {
 		return nil, status.Error(codes.Unimplemented, "upgrade-reload is not wired on this server")

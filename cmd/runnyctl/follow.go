@@ -60,31 +60,19 @@ func defaultFollowOpts(respawnTimeout, overallTimeout time.Duration) followOpts 
 	}
 }
 
-// baseline identifies the process that accepted the reload, so a later status
-// reporting a DIFFERENT process is the respawn. boot_id is the positive
-// discriminator and rides the Reload response, so there is no pre-RPC read whose
-// process could differ (closing the sub-RPC identity race). started is only the
-// fallback for a pre-2 daemon that reports no boot_id.
+// baseline identifies the process that accepted the reload. A later status
+// from a DIFFERENT process means that the daemon has respawned. The boot_id
+// comes from the reload response, because the daemon could restart between an
+// earlier status read and the reload. The boot_id from that read would then
+// identify the wrong process.
 type baseline struct {
-	bootID  string
-	started time.Time
+	bootID string
 }
 
-// isSuccessor reports whether st is a genuinely new process. It prefers boot_id
-// (positive identity) when both sides speak it; otherwise it falls back to a
-// changed daemon_started — covering both a pre-2 daemon we baselined and a
-// respawn that downgraded to a pre-2 binary mid-reload (which reports no
-// boot_id, so a boot_id-only check would never recognize it and the wait would
-// time out on a daemon that is in fact up).
+// isSuccessor reports whether st comes from a process other than the one that
+// accepted the reload.
 func (b baseline) isSuccessor(st *runnyv1.GetStatusResponse) bool {
-	if b.bootID != "" && st.GetBootId() != "" {
-		return st.GetBootId() != b.bootID
-	}
-	// Guard the unset timestamp: a nil converts to the Unix epoch (not Go's
-	// zero time), which would never equal b.started and falsely read as a
-	// respawn.
-	started := st.GetDaemonStarted()
-	return started != nil && !started.AsTime().Equal(b.started)
+	return st.GetBootId() != b.bootID
 }
 
 // errStalled marks a daemon that stopped making drain progress without the
@@ -105,10 +93,9 @@ func (c *ctl) plainReload(ctx context.Context, req *runnyv1.ReloadRequest) (*run
 
 // reloadWait runs the reload (via method) and follows it to convergence.
 // Success is never "the socket came back": it is a genuinely new process
-// (a changed boot_id) serving the exact config hash the reload returned. The
-// status stream is opened BEFORE the reload so the early drain is never missed
-// and the first snapshot doubles as the establish check (Clock A) and the
-// pre-2 fallback baseline.
+// (a changed boot_id) serving the exact config hash the reload returned. It
+// opens the status stream BEFORE the reload, so the stream includes the start of
+// the drain. The first snapshot is also the establish check (Clock A).
 func (c *ctl) reloadWait(ctx context.Context, reason string, method reloadMethod, opts followOpts) error {
 	if opts.overallTimeout > 0 {
 		var cancel context.CancelFunc
@@ -129,7 +116,6 @@ func (c *ctl) reloadWait(ctx context.Context, reason string, method reloadMethod
 	// drops); this defer is the backstop for the early returns below, before
 	// follow is reached. Double-cancel is a no-op.
 	defer closeStream()
-	base := baseline{started: first.GetDaemonStarted().AsTime()}
 
 	fmt.Fprintln(os.Stderr, "validating config against startup checks (network checks may take up to a minute)…")
 	rctx, rcancel := context.WithTimeout(ctx, opts.reloadTimeout)
@@ -154,11 +140,8 @@ func (c *ctl) reloadWait(ctx context.Context, reason string, method reloadMethod
 	if !c.json {
 		_ = c.renderReload(resp)
 	}
-	base.bootID = resp.GetAcceptingBootId()
+	base := baseline{bootID: resp.GetAcceptingBootId()}
 	wantSHA := resp.GetConfigSha256()
-	if base.bootID == "" && !c.json {
-		fmt.Fprintln(os.Stderr, "warning: this daemon predates boot-id reporting (protocol < 2); confirming the respawn by start time only — a respawn racing this reload can't be told apart, and a stalled drain can't be detected (no drain-progress signal before protocol 2)")
-	}
 
 	st, msg, verr := c.follow(ctx, reader, closeStream, first, base, wantSHA, opts)
 
@@ -407,15 +390,11 @@ func (c *ctl) streamDrain(ctx context.Context, reader *snapshotReader, base base
 			// working an active state (every cycle state carries its own per-state
 			// deadline — PROVISION alone is 180s, twice this window — so a frozen
 			// drain_seq while a slot works is that deadline's business to enforce,
-			// not a hang for the client to call); the exit gate is held
-			// (operator-actionable); or the daemon predates drain_seq (protocol < 2,
-			// no progress signal, so the stall would degrade into a wall-clock cap
-			// on a drain — the cap this design refuses). What's left is a quiescent
-			// fleet (all slots in BACKOFF) that still isn't exiting. (The timer
-			// fired and the select drained fs.stall.C, so a bare Reset is safe.)
-			if fs.last != nil && (fs.last.GetProtocolVersion() < 2 ||
-				anySlotActive(fs.last) ||
-				fs.last.GetExitHeld()) {
+			// not a hang for the client to call); or the exit gate is held
+			// (operator-actionable). What's left is a quiescent fleet (all slots in
+			// BACKOFF) that still isn't exiting. (The timer fired and the select
+			// drained fs.stall.C, so a bare Reset is safe.)
+			if fs.last != nil && (anySlotActive(fs.last) || fs.last.GetExitHeld()) {
 				fs.stall.Reset(opts.stallWindow)
 				continue
 			}
@@ -526,9 +505,6 @@ func respawnVerdict(st *runnyv1.GetStatusResponse, wantSHA string, jobInFlight b
 		note = " (the new daemon is already draining again: " + d + ")"
 	}
 	switch {
-	case st.GetProtocolVersion() < 2 || got == "":
-		return "daemon respawned, but it does not report its running config hash (protocol < 2); cannot verify it came up on " +
-			shortHex(wantSHA) + " — upgrade the daemon to confirm" + note, nil
 	case got != wantSHA:
 		return "", fmt.Errorf(
 			"daemon respawned on config %s, NOT the config you reloaded (%s); the on-disk file changed during the drain",

@@ -1514,48 +1514,39 @@ func TestRecycleInterruptsStuckPull(t *testing.T) {
 	}
 }
 
-func TestPauseHoldsInBackoff(t *testing.T) {
+// A paused slot stays in BACKOFF after its backoff timer fires, and a resume
+// wakes it.
+func TestPauseHoldsInBackoffUntilResume(t *testing.T) {
 	h := newHarness(t, nil)
-	h.images.maxCalls = 0 // unlimited cycles; pause must stop them
-	h.images.err = errors.New("keep failing so we cycle fast")
+	h.slot.SetPaused(true)
 	cancel := h.start(t)
-	_ = cancel
+	defer cancel()
 
 	h.waitState(t, StateBackoff)
-	h.slot.Command(Command{Kind: CmdPause})
-	// Drain to the paused backoff state.
-	deadline := time.After(3 * time.Second)
-	for {
-		st := h.slot.Status()
-		if st.State == StateBackoff && st.Paused {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("never settled into paused BACKOFF")
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	boots := func() int {
-		h.vmF.mu.Lock()
-		defer h.vmF.mu.Unlock()
-		return h.vmF.boots
-	}
-	before := boots()
-	time.Sleep(300 * time.Millisecond)
-	if got := boots(); got != before {
-		t.Errorf("boots advanced %d→%d while paused", before, got)
+	time.Sleep(100 * time.Millisecond) // the first backoff is zero, so its timer has fired
+	if st := h.slot.Status(); st.State != StateBackoff || !st.Paused {
+		t.Fatalf("state = %s, paused = %v, want BACKOFF and paused", st.State, st.Paused)
 	}
 
-	h.slot.Command(Command{Kind: CmdResume})
-	time.Sleep(300 * time.Millisecond)
-	if h.slot.Status().Paused {
-		t.Error("still paused after resume")
-	}
-	cancel()
+	h.slot.SetPaused(false)
+	h.waitState(t, StateEnsureImage)
 }
 
-// A pause sent during LISTENING sets Paused in the status immediately, even
+// SetPaused calls listeners only when the flag changes.
+func TestSetPausedNotifiesOnlyOnChange(t *testing.T) {
+	s := NewSlotForTest("mac-1", Status{State: StateListening})
+	var got []bool
+	s.OnChange(func(st Status) { got = append(got, st.Paused) })
+
+	for _, p := range []bool{false, true, true, false, false} {
+		s.SetPaused(p)
+	}
+	if want := []bool{true, false}; !slices.Equal(got, want) {
+		t.Errorf("listener received paused = %v, want %v", got, want)
+	}
+}
+
+// A pause during LISTENING sets Paused in the status immediately, even
 // though the slot keeps running until the next BACKOFF.
 func TestPauseInListeningShowsInStatus(t *testing.T) {
 	h := newHarness(t, nil)
@@ -1566,20 +1557,9 @@ func TestPauseInListeningShowsInStatus(t *testing.T) {
 	h.proc.say(markerListening)
 	h.waitState(t, StateListening)
 
-	h.slot.Command(Command{Kind: CmdPause})
-	deadline := time.After(2 * time.Second)
-	for {
-		if st := h.slot.Status(); st.Paused {
-			if st.State != StateListening {
-				t.Errorf("state = %s when Paused became true, want LISTENING", st.State)
-			}
-			return
-		}
-		select {
-		case <-deadline:
-			t.Fatal("Status().Paused was still false 2s after the pause")
-		case <-time.After(20 * time.Millisecond):
-		}
+	h.slot.SetPaused(true)
+	if st := h.slot.Status(); !st.Paused || st.State != StateListening {
+		t.Errorf("state = %s, paused = %v, want LISTENING and paused", st.State, st.Paused)
 	}
 }
 
@@ -2895,6 +2875,31 @@ func (h *harness) reachJobArmed(t *testing.T) context.CancelFunc {
 		t.Fatal("precondition: armed")
 	}
 	return cancel
+}
+
+// A pause during a job cancels the armed debug hold when the job ends, so the
+// slot goes to TEARDOWN instead of DEBUG.
+func TestPauseDuringJobDisarmsHoldAtJobEnd(t *testing.T) {
+	h := newHarness(t, func(c *home.Config) {
+		c.Limits.MaxJobDuration = home.Duration(10 * time.Second)
+	})
+	cancel := h.reachJobArmed(t)
+	defer cancel()
+
+	h.slot.SetPaused(true)
+	h.proc.say("Job build completed with result: Succeeded")
+	h.proc.exit(0)
+	h.waitState(t, StateBackoff)
+
+	rec := h.jobRecord(t)
+	if !slices.ContainsFunc(rec.InjectedKeys, func(k cycle.InjectedKey) bool {
+		return k.Outcome == "disarmed" && k.Error == "slot paused"
+	}) {
+		t.Errorf("no disarmed entry with the reason \"slot paused\": %+v", rec.InjectedKeys)
+	}
+	if slices.ContainsFunc(rec.States, func(s cycle.StateRecord) bool { return s.State == string(StateDebug) }) {
+		t.Errorf("a paused slot entered DEBUG: %+v", rec.States)
+	}
 }
 
 // jobRecord returns the single completed cycle record (the harness runs one

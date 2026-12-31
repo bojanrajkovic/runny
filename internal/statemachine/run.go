@@ -182,10 +182,6 @@ func (c *run) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
 				switch cmd.Kind {
 				case CmdRecycle:
 					ccancel(fmt.Errorf("%w: %s", errOperatorRecycle, cmd.Reason))
-				case CmdPause:
-					c.cell.setPaused(true)
-				case CmdResume:
-					c.cell.setPaused(false)
 				case CmdDebugKey:
 					// Boot-path states have no usable hardened guest yet:
 					// reply and do nothing.
@@ -593,10 +589,6 @@ func (c *run) listenAndRunJob(ctx context.Context) (bool, State, error) {
 			case CmdRecycle:
 				finishListening(cycle.OutcomeOK, "")
 				return false, StateListening, fmt.Errorf("%w: %s", errOperatorRecycle, cmd.Reason)
-			case CmdPause:
-				c.cell.setPaused(true) // takes effect at next BACKOFF
-			case CmdResume:
-				c.cell.setPaused(false)
 			case CmdDebugKey:
 				// The LISTENING freeze (§5.1).
 				done, racedLine, hstate, herr := c.freezeForDebug(ctx, cmd, finishListening)
@@ -736,8 +728,9 @@ func (c *run) runJob(ctx context.Context, markerLine string) (bool, State, error
 		// window.
 		c.auditDisarm(ctx, "daemon shutdown", slog.LevelInfo)
 	case c.cell.isPaused():
-		// Decision 19 backstop (a re-arm after pause's disarm, or pause racing
-		// the very last loop iteration): pause wins.
+		// If the slot is still paused when the job ends, cancel the armed hold
+		// (decision 19). If someone resumed the slot first, the hold goes
+		// ahead.
 		c.auditDisarm(ctx, "slot paused", slog.LevelError)
 	default:
 		holdState, holdErr := c.enterPostJobDebug(ctx)
@@ -791,14 +784,6 @@ func (c *run) watchJob(jctx, cctx context.Context) (bool, error) {
 
 		case cmd := <-c.cmds:
 			switch cmd.Kind {
-			case CmdPause:
-				c.cell.setPaused(true)
-				if c.arm.armed { // disarm NOW + audit + clear status (decision 19)
-					c.auditDisarm(cctx, "slot paused", slog.LevelError)
-					c.clearArmedStatus(jobDetail(c.rec))
-				}
-			case CmdResume:
-				c.cell.setPaused(false)
 			case CmdRecycle:
 				if cmd.CancelJob {
 					if c.arm.armed { // cancel consent destroys the job AND the armed hold
@@ -984,8 +969,8 @@ func (c *run) recordOperatorKey(fp string) {
 }
 
 // clearArmedStatus disarms in memory, clears Status.DebugHoldArmed, and
-// rewrites Detail to the plain JOB line — used on every mid-job disarm (plain
-// recycle, pause-while-armed). NOT setState (we are in JOB; StateEntered must
+// rewrites Detail. The run calls it when a recycle disarms the hold mid-job,
+// and when StopRunner fails after the job. NOT setState (we are in JOB; StateEntered must
 // not move). Mirrors the locked helper that SET the flag at arm time.
 func (c *run) clearArmedStatus(detail string) {
 	c.arm.armed = false
@@ -1243,10 +1228,6 @@ func (c *run) holdForDebug(ctx context.Context, holdUntil time.Time) (State, err
 			case CmdRecycle:
 				finish(cycle.OutcomeOK, "")
 				return StateDebug, fmt.Errorf("%w: %s", errOperatorRecycle, cmd.Reason)
-			case CmdPause:
-				c.cell.setPaused(true) // holds in the NEXT BACKOFF; the hold itself untouched
-			case CmdResume:
-				c.cell.setPaused(false)
 			case CmdDebugKey:
 				if ended := c.debugReArm(ctx, cmd, hold, secureSSH, finish); ended {
 					return StateDebug, fmt.Errorf("debug hold install: %w", errDebugInjectFailed)

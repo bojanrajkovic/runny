@@ -14,6 +14,7 @@ import (
 // interface so tests drive stubs on any OS.
 type drainSlot interface {
 	Command(statemachine.Command) bool
+	SetPaused(bool)
 	Status() statemachine.Status
 }
 
@@ -23,12 +24,11 @@ type drainSlot interface {
 // BACKOFF after its current cycle (a running job finishes first), recycle
 // ends LISTENING without waiting out max-idle, and the daemon exits only
 // once every slot is in a stable state — wedged, or paused in BACKOFF,
-// which cannot start a job. Commands are RE-ISSUED on every status change
-// until convergence: Slot.Command is non-blocking and drops on a full
-// buffer, and backoffWait's timer-vs-pause select can consume a fired
-// timer before a queued pause — an issue-once drain can stall on either.
-// Re-issue makes convergence monotone (pause is idempotent; recycle while
-// idle is a no-op).
+// which cannot start a job. Until every slot is stable, the drainer pauses and
+// recycles the unstable ones on every status change, because Slot.Command
+// drops a recycle when the slot's queue is full. Both calls are safe to
+// repeat: SetPaused ignores an unchanged value, and an idle slot ignores a
+// recycle.
 type drainer struct {
 	slots []drainSlot
 	log   *slog.Logger
@@ -180,9 +180,12 @@ func (d *drainer) Exited() bool {
 	return d.exited
 }
 
-// observe is every slot's OnChange hook. It runs synchronously on FSM
-// goroutines and must not block: command sends are non-blocking and the
-// exit gate's file I/O is handed to a separate goroutine.
+// observe is every slot's OnChange hook. It runs on the goroutine that changed
+// the status and must not block: command sends are non-blocking and the exit
+// gate's file I/O is handed to a separate goroutine. recheck calls SetPaused,
+// and SetPaused calls observe if the pause flag changes. To avoid a deadlock,
+// observe must release d.mu before it calls recheck, and recheck must release
+// d.mu before it calls SetPaused.
 func (d *drainer) observe(st statemachine.Status) {
 	if !st.Wedged {
 		d.mu.Lock()
@@ -200,8 +203,8 @@ func (d *drainer) observe(st statemachine.Status) {
 	d.recheck()
 }
 
-// recheck re-evaluates convergence, re-issuing pause+recycle to every
-// non-converged slot, and kicks the exit attempt once converged. Called on
+// recheck checks whether every slot has converged. It pauses and recycles each
+// slot that hasn't, and starts the exit attempt once they all have. Called on
 // every status change while draining, from runReload/SIGHUP, and from
 // the held-gate retry ticker. Bounded and cheap: sends are non-blocking,
 // and a JOB slot always eventually transitions (max_job_duration),
@@ -220,9 +223,10 @@ func (d *drainer) recheck() {
 			continue
 		}
 		converged = false
-		// Re-issue BOTH: pause alone leaves a paused LISTENING slot with a
-		// dropped recycle waiting out max-idle.
-		s.Command(statemachine.Command{Kind: statemachine.CmdPause})
+		// Recycle even a slot that's already paused. If its queue dropped an
+		// earlier recycle, the slot could still be in LISTENING and would wait
+		// there until max-idle.
+		s.SetPaused(true)
 		s.Command(statemachine.Command{Kind: statemachine.CmdRecycle, Reason: "draining for " + reason})
 	}
 	if converged {
@@ -286,10 +290,10 @@ func (d *drainer) tryExit() {
 		// Gate accepted — clear any stale hold annotation now. If the second
 		// stability pass backs out below, we must not leave a false "held"
 		// status visible while waiting for the slot to re-converge.
-		// The retry ticker stays alive until the exit is committed: if the
-		// second pass backs out and CmdPause sends drop (full buffer), the
-		// ticker keeps driving recheck() → tryExit() so the drain does not
-		// stall waiting for the BACKOFF timer to fire organically.
+		// The retry ticker stays alive until the exit is committed. If the
+		// second pass finds a slot that started a new cycle, recheck()
+		// recycles that slot. If the slot's queue is full and drops the
+		// recycle, the ticker's next recheck() sends it again.
 		d.setHold("")
 	}
 

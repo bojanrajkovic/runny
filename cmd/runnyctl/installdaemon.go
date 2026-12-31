@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	"github.com/bojanrajkovic/runny/internal/home"
 	"github.com/bojanrajkovic/runny/internal/launchd"
@@ -17,22 +18,28 @@ import (
 // installDaemon installs runnyd as a non-root system LaunchDaemon. It is a
 // privileged local command (run via `sudo runnyctl install-daemon`), never a
 // daemon RPC — the daemon does not exist yet. The plist points at the runnyd
-// sibling of this runnyctl, and the home directory's ACL grants the operator account
-// (the --operator flag, else the human who ran sudo via SUDO_USER). Both
-// arguments arrive already parsed by kong (see InstallDaemonCmd).
-func installDaemon(operatorFlag, configFlag string) error {
+// sibling of this runnyctl. The home directory's ACL grants access to each
+// operator. The operators come from the --operator flags, or from SUDO_USER if
+// there are no flags. Both arguments arrive already parsed by kong (see
+// InstallDaemonCmd).
+func installDaemon(operatorFlags []string, configFlag string) error {
 	if err := requireInstallPrivilege("install-daemon"); err != nil {
 		return err
 	}
-	operator, err := resolveOperator(operatorFlag, operatorFallback())
+	operators, err := resolveOperators(operatorFlags, operatorFallback())
 	if err != nil {
 		return err
 	}
-	if err := refuseSystemOperator(operator); err != nil {
+	if err := refuseMultipleOperators(operators); err != nil {
 		return err
 	}
-	if err := preflightPerUserAgent(operator); err != nil {
-		return err
+	for _, op := range operators {
+		if err := refuseSystemOperator(op); err != nil {
+			return err
+		}
+		if err := preflightPerUserAgent(op); err != nil {
+			return err
+		}
 	}
 	runnyd, err := resolveRunnyd()
 	if err != nil {
@@ -41,10 +48,12 @@ func installDaemon(operatorFlag, configFlag string) error {
 		}
 		return err
 	}
-	cfg := sysdaemon.Config{Operator: operator, RunnydPath: runnyd}
+	cfg := sysdaemon.Config{Operators: operators, RunnydPath: runnyd}
 	installer := sysdaemon.New(cfg)
 	if configFlag != "" {
-		plan, err := planStageFromFile(configFlag, home.SystemHomeDir, operator)
+		// The first operator owns the staged files, so ~ in the config means their
+		// home folder.
+		plan, err := planStageFromFile(configFlag, home.SystemHomeDir, operators[0])
 		if err != nil {
 			return err
 		}
@@ -62,17 +71,21 @@ func installDaemon(operatorFlag, configFlag string) error {
 	}
 	// install-system.sh runs runnyctl from a folder that isn't on PATH, so print
 	// os.Args[0] to give the user a command that works.
-	installCmd := "sudo " + os.Args[0]
+	installCmd := "sudo " + os.Args[0] + " install-daemon"
+	// Repeat the --operator flags, because installing again replaces the operators.
+	for _, op := range operatorFlags {
+		installCmd += " --operator " + op
+	}
 	runningAs, watchHint := sysdaemon.ServiceUser, fmt.Sprintf("watch %s/launchd.err.log", dir.LogsDir())
 	if runtime.GOOS == "windows" {
-		installCmd = os.Args[0]
+		installCmd = os.Args[0] + " install-daemon"
 		runningAs = "the " + sysdaemon.WindowsServiceName + " service"
 		watchHint = fmt.Sprintf("check `sc.exe query %s` and watch %s\\service.err.log", sysdaemon.WindowsServiceName, dir.LogsDir())
 	}
 	fmt.Printf("\nrunnyd is installed and started as %s. Until a valid config is in place it\n"+
 		"crash-loops (expected — not a hang; %s). Next:\n"+
 		"  1. write a config.yaml in any folder, and set private_key_path to the path of your GitHub App key\n"+
-		"  2. from that folder, run: %s install-daemon --config ./config.yaml\n"+
+		"  2. from that folder, run: %s --config ./config.yaml\n"+
 		"     (this copies the config and the key into place, checks them, and restarts the daemon)\n"+
 		"  3. run: runnyctl doctor\n",
 		runningAs, watchHint, installCmd)
@@ -190,28 +203,34 @@ func resolveRunnyd() (string, error) {
 	return runnyd, nil
 }
 
-// resolveOperator selects the operator account from the explicit --operator flag
-// or $SUDO_USER. The explicit flag wins: a root invocation without sudo (e.g. CI,
-// or `su root`) leaves SUDO_USER unset, so the operator can only travel by flag
-// there; the headless `sudo runnyctl install-daemon` path passes no flag and
-// resolves off SUDO_USER.
-// `root` is refused from either source — an ACL grant to root is pointless and
-// signals a non-login invocation. The local-user check lives in Install(), not
-// here, so source selection stays pure and unit-testable.
-func resolveOperator(flagOperator, sudoUser string) (string, error) {
-	op := flagOperator
-	if op == "" {
-		op = sudoUser
-	}
-	if op == "" || op == "root" {
-		fallback := "run via `sudo runnyctl install-daemon` from your normal login so SUDO_USER is set"
-		if runtime.GOOS == "windows" {
-			fallback = "run `runnyctl install-daemon` from your normal elevated login"
+// resolveOperators returns the accounts in the --operator flags, in order and
+// without duplicates. If there are no flags, it returns the account that ran sudo.
+// Root always has access, so resolveOperators returns an error if either source is
+// root. Install checks that each account exists.
+func resolveOperators(flags []string, sudoUser string) ([]string, error) {
+	if len(flags) == 0 {
+		if sudoUser == "" || sudoUser == "root" {
+			fallback := "run via `sudo runnyctl install-daemon` from your normal login so SUDO_USER is set"
+			if runtime.GOOS == "windows" {
+				fallback = "run `runnyctl install-daemon` from your normal elevated login"
+			}
+			return nil, fmt.Errorf("cannot determine the operator account: pass `--operator <user>`, or %s "+
+				"(the home's ACL grants that account access)", fallback)
 		}
-		return "", fmt.Errorf("cannot determine the operator account: pass `--operator <user>`, or %s "+
-			"(the home's ACL grants that account access)", fallback)
+		return []string{sudoUser}, nil
 	}
-	return op, nil
+	var operators []string
+	for _, op := range flags {
+		switch {
+		case op == "":
+			return nil, errors.New("--operator needs an account name")
+		case op == "root":
+			return nil, errors.New("root can't be an operator, because it always has access: pass `--operator` with another account")
+		case !slices.Contains(operators, op):
+			operators = append(operators, op)
+		}
+	}
+	return operators, nil
 }
 
 // perUserAgentGuard is the pure guard decision over the operator and the probe

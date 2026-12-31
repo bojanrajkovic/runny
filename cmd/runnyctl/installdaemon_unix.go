@@ -44,8 +44,12 @@ func requireUserInstall(name string) error {
 // passed: the human who ran sudo.
 func operatorFallback() string { return os.Getenv("SUDO_USER") }
 
-// refuseSystemOperator is Windows-only (NT AUTHORITY\SYSTEM); root is already
-// refused inside resolveOperator on every platform.
+// refuseMultipleOperators always returns nil here, because macOS accepts any number
+// of operators.
+func refuseMultipleOperators([]string) error { return nil }
+
+// refuseSystemOperator always returns nil here, because NT AUTHORITY\SYSTEM exists
+// only on Windows. resolveOperators rejects root on every platform.
 func refuseSystemOperator(string) error { return nil }
 
 // preflightPerUserAgent refuses install-daemon when the operator already has a

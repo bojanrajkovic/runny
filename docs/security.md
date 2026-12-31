@@ -47,11 +47,11 @@ An attacker who can already intercept traffic during the first connection can st
 An operator is an account that can send commands to the daemon. **An operator has full control of runny.** They can change the config, turn off SSH hardening, and open a shell in any guest.
 
 - **For a per-user agent,** the only operator is the person who runs it.
-- **For a system daemon or Windows service,** `install-daemon` makes the person who runs it an operator. On macOS, you can name another account with `--operator <user>`.
+- **For a system daemon or Windows service,** `install-daemon` makes the person who runs it an operator. On macOS, you can use `--operator` to [choose one or more accounts](deploy.md#headless-system-daemon) instead.
 
 To remove an operator:
 
-- **On macOS,** run `sudo runnyctl install-daemon` again. It clears the list of operators, adds only the new one, and restarts the daemon. If you edit the folder's access list yourself, the change takes effect the next time the daemon starts.
+- **On macOS,** run `sudo runnyctl install-daemon` again, with `--operator` for each account that you want to keep. This replaces the list of operators and restarts the daemon. If you edit the folder's access list yourself, the change takes effect the next time the daemon starts.
 - **On Windows,** installing again keeps the earlier operators. Instead, run `icacls C:\ProgramData\runny /remove:g <account>` from an elevated prompt. The daemon rejects that account's next command. If the account is already following logs or status, that stream stays open until the daemon restarts.
 
 On macOS, root and the daemon's own account, `_runny`, always have access. On Windows, elevated administrators always have access.

@@ -91,14 +91,14 @@ func (i *Installer) Install(ctx context.Context) error {
 	return i.bootstrap(ctx)
 }
 
-// writeOwned writes data to path (0600) then chowns it to the operator — the
-// file inherits the home's _runny-read ACL by creation, exactly as a hand-cp
-// would.
+// writeOwned writes data to path with mode 0600, then changes the file's owner to
+// the first operator. The new file inherits the ACL entry that lets _runny read
+// it, as a file copied by hand would.
 func (i *Installer) writeOwned(ctx context.Context, path string, data []byte) error {
 	if err := i.writeFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
-	if _, err := i.run(ctx, "/usr/sbin/chown", i.cfg.Operator, path); err != nil {
+	if _, err := i.run(ctx, "/usr/sbin/chown", i.cfg.Operators[0], path); err != nil {
 		return err
 	}
 	return nil
@@ -215,32 +215,38 @@ func (i *Installer) ensureHome(ctx context.Context) error {
 	// clears any stale ACL across the tree so the entries don't stack on a
 	// reinstall.
 	//
-	// The two +a steps differ, deliberately. The SERVICE entry is recursive: -N
-	// just stripped every descendant's ACL, darwin's chown above is not
-	// recursive, and darwin does not re-propagate a changed parent ACL onto
-	// anything that already exists — so on a reinstall over a populated home,
-	// operator-owned files (config.yaml, the App key) are reachable by the
-	// daemon through this entry and nothing else. The OPERATOR entry is not
-	// recursive, and does not inherit: it names who an operator IS and grants
-	// the home-directory access a config rename needs. A copy of it on a
-	// descendant would stay behind if someone removed the entry from the home dir.
+	// The SERVICE entry is recursive because -N removed the ACL from everything in
+	// the home. On darwin, the chown above isn't recursive, and a changed parent ACL
+	// doesn't propagate to files that already exist. After a reinstall, this entry
+	// is the only thing that lets the daemon read operator-owned files (config.yaml,
+	// the App key).
+	//
+	// The OPERATOR entries apply only to the home directory. Each one names an
+	// operator and grants the access that renaming the config requires. If
+	// descendants had copies of an entry, the copies would remain after someone
+	// removed the entry from the home directory.
 	steps := [][]string{
 		{"/bin/mkdir", "-p", home.SystemHomeDir},
 		{"/usr/sbin/chown", owner, home.SystemHomeDir},
 		{"/bin/chmod", "0700", home.SystemHomeDir},
 		{"/bin/chmod", "-R", "-N", home.SystemHomeDir},
-		{"/bin/chmod", "+a", opacl.OperatorACE(i.cfg.Operator), home.SystemHomeDir},
-		{"/bin/chmod", "-R", "+a", serviceACE(ServiceUser), home.SystemHomeDir},
-		{"/bin/mkdir", "-p", logs},
-		{"/usr/sbin/chown", owner, logs},
 	}
+	for _, op := range i.cfg.Operators {
+		steps = append(steps, []string{"/bin/chmod", "+a", opacl.OperatorACE(op), home.SystemHomeDir})
+	}
+	steps = append(
+		steps,
+		[]string{"/bin/chmod", "-R", "+a", serviceACE(ServiceUser), home.SystemHomeDir},
+		[]string{"/bin/mkdir", "-p", logs},
+		[]string{"/usr/sbin/chown", owner, logs},
+	)
 	for _, s := range steps {
 		if _, err := i.run(ctx, s[0], s[1:]...); err != nil {
 			return err
 		}
 	}
-	i.log("prepared %s (0700, owned by %s, operator %s on the home dir, inheriting %s)",
-		home.SystemHomeDir, ServiceUser, i.cfg.Operator, ServiceUser)
+	i.log("prepared %s (mode 0700, owned by %s; ACL entries for operators %s; inherited ACL entry for %s)",
+		home.SystemHomeDir, ServiceUser, strings.Join(i.cfg.Operators, ", "), ServiceUser)
 	return nil
 }
 

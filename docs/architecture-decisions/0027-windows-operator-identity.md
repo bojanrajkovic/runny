@@ -26,4 +26,4 @@ The daemon records who is calling. On Windows, it also checks that the caller is
 
 ## Consequences
 
-- Installing the daemon again on Windows keeps the current operators. On macOS, it resets the list to the person who installs it. To remove an operator on Windows, run `icacls C:\ProgramData\runny /remove:g <account>`.
+- Installing the daemon again on Windows keeps the current operators. On macOS, it replaces them. To remove an operator on Windows, run `icacls C:\ProgramData\runny /remove:g <account>`.

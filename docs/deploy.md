@@ -188,6 +188,16 @@ runnyctl doctor
 
 It creates the `_runny` account and the runny folder, and gives your account access to the folder. It then copies in your config and the GitHub App private keys that the config refers to, checks the result, and starts the daemon. If the check fails, fix your copy of the config and run the command again.
 
+By default, only your account can control the daemon without `sudo`. An account that can control the daemon is called an [operator](security.md#who-can-control-the-daemon). To choose the operators yourself, pass `--operator` once for each account:
+
+```sh
+sudo runnyctl install-daemon --config ./config.yaml --operator alice --operator bob
+```
+
+- **The first operator owns the installed config and private keys.** In the config, `~` means that account's home folder.
+- **Installing again replaces the list of operators,** so name every operator each time. It also restarts the daemon, and the restart ends any running job.
+- **Anyone who can use `sudo` can control the daemon** with `sudo runnyctl`, even if they aren't an operator.
+
 If you leave out `--config` on a Mac that doesn't have a runny config yet, the daemon exits, and launchd keeps restarting it. To add a config, run the command again with `--config`.
 
 To install a `runnyd` and `runnyctl` that you built from a checkout, use the script:
@@ -198,7 +208,7 @@ sudo RUNNYD=$(pwd)/bazel-bin/cmd/runnyd/runnyd_/runnyd \
      ./tools/deploy/install-system.sh
 ```
 
-The script doesn't install a config. On a new Mac, run `sudo /usr/local/libexec/runny/runnyctl install-daemon --config ./config.yaml` next.
+The script makes your account the only operator. It doesn't install a config, so on a new Mac, run `sudo /usr/local/libexec/runny/runnyctl install-daemon --config ./config.yaml` next.
 
 **`sudo runnyctl uninstall-daemon` deletes the whole runny folder,** including the config and the GitHub App private key. Back up `config.yaml` first if you want to keep it. The command keeps the `_runny` account for a later install. [ADR-0020](architecture-decisions/0020-headless-system-daemon.md) explains why it deletes the folder.
 
@@ -243,9 +253,9 @@ runnyctl edit-config
 
 This opens the config in `$VISUAL` or `$EDITOR`. If neither is set, it uses `vi` on macOS and Notepad on Windows. When you save the file and close the editor, `runnyctl` checks your changes. If there's an error, it opens the editor again. If there's a warning, it asks for confirmation. It then updates `config.yaml` and reloads the daemon.
 
-The daemon reads and writes the file for you, so you usually don't need `sudo`. On macOS, use `sudo` if another operator installed the GitHub App private key, because the check has to read the key too.
+The daemon reads and writes the file for you, so you usually don't need `sudo`. On macOS, use `sudo` if another operator owns the GitHub App private key, because the check has to read the key too.
 
-If the system daemon is stopped, `edit-config` may not have permission to read the file. In that case, run `install-daemon --config` again with a complete config. On macOS, this also [resets the list of operators](security.md#who-can-control-the-daemon).
+If the system daemon is stopped, `edit-config` may not have permission to read the file. In that case, run `install-daemon --config` again with a complete config. On macOS, this also [replaces the list of operators](security.md#who-can-control-the-daemon).
 
 For a per-user agent, you can also edit `~/.runny/config.yaml` yourself and then apply it:
 
@@ -324,7 +334,7 @@ brew upgrade runny
 sudo runnyctl upgrade-daemon
 ```
 
-The command works without `sudo` if your account can read the GitHub App private key. By default, only the operator who installed the daemon can.
+The command works without `sudo` if your account can read the GitHub App private key. By default, only the first operator can.
 
 `upgrade-daemon` first asks the new `runnyd` to check your config. A warning stops the upgrade unless you add `--force`. An error always stops it. Without this check, a new version that rejects the config would exit and restart in a loop.
 

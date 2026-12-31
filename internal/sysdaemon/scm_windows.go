@@ -239,13 +239,13 @@ func (s *scmInstaller) ensureHome(ctx context.Context) error {
 	if err := s.mkdirAll(logs, 0o700); err != nil { // creates home too — logs\ nests under it
 		return fmt.Errorf("creating %s: %w", home.SystemHomeDir, err)
 	}
-	for _, args := range icaclsHomeArgs(home.SystemHomeDir, s.cfg.Operator) {
+	for _, args := range icaclsHomeArgs(home.SystemHomeDir, s.cfg.Operators[0]) {
 		if _, err := s.run(ctx, args[0], args[1:]...); err != nil {
 			return err
 		}
 	}
 	s.log("prepared %s (owned by %s, ACL grants %s + %s Modify)",
-		home.SystemHomeDir, windowsServiceSID, s.cfg.Operator, windowsServiceSID)
+		home.SystemHomeDir, windowsServiceSID, s.cfg.Operators[0], windowsServiceSID)
 	return nil
 }
 

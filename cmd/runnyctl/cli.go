@@ -158,9 +158,9 @@ type EditConfigCmd struct{}
 func (EditConfigCmd) Run(c *ctl, ctx context.Context) error { return c.editConfig(ctx) }
 
 type InstallDaemonCmd struct {
-	Operator string `help:"operator account the home directory's ACL grants (defaults to $SUDO_USER; required when run as root without sudo)" xor:"operator"`
-	Config   string `help:"stage this config.yaml (and the keys its pools reference) into the home and validate before starting the daemon" xor:"config"`
-	User     bool   `help:"install a LaunchAgent that runs as you while you're logged in (macOS only; run without sudo)" xor:"operator,config"`
+	Operator []string `sep:"none" help:"account that can control the daemon. On macOS, repeat the flag to add more accounts. Defaults to the account that ran sudo on macOS, or the account that runs this command on Windows" xor:"operator"`
+	Config   string   `help:"stage this config.yaml (and the keys its pools reference) into the home and validate before starting the daemon" xor:"config"`
+	User     bool     `help:"install a LaunchAgent that runs as you while you're logged in (macOS only; run without sudo)" xor:"operator,config"`
 }
 
 func (i *InstallDaemonCmd) Run() error {

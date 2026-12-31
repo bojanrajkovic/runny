@@ -207,7 +207,7 @@ func TestReloadRefusesUnparseableConfig(t *testing.T) {
 	configPath := writeTestConfigFile(t, []byte("pools: [\n"))
 	d, _, _ := newTestDrainer(&stubSlot{st: jobSt})
 	var mu sync.Mutex
-	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, d, nil, "test", "")
+	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, "host-00112233", d, nil, "test", "")
 	if res.Accepted || len(res.FailedChecks) != 1 || res.FailedChecks[0].Name != "config-parse" {
 		t.Errorf("got accepted=%v checks=%+v, want a config-parse failure", res.Accepted, res.FailedChecks)
 	}
@@ -280,7 +280,7 @@ func TestPreflightReloadRefusesUnparseableConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("pools: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sha, failed, warnings := preflightReload(context.Background(), dir, path)
+	sha, failed, warnings := preflightReload(context.Background(), dir, path, "host-00112233")
 	if sha == "" {
 		t.Error("sha empty for a readable (if unparseable) file")
 	}
@@ -337,7 +337,7 @@ func TestMakeDoctorConfigDrift(t *testing.T) {
 	cancel()
 	drift := func() socket.DoctorCheck {
 		t.Helper()
-		for _, c := range makeDoctor(dir, path, cfg, nil, false)(ctx) {
+		for _, c := range makeDoctor(dir, path, cfg, nil, "host-00112233")(ctx) {
 			if c.Name == "config-drift" {
 				return c
 			}

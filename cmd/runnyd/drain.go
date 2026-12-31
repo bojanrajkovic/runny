@@ -152,11 +152,14 @@ func (d *drainer) observe(st statemachine.Status) {
 }
 
 // recheck checks whether every slot has converged. It pauses and recycles each
-// slot that hasn't, and starts the exit attempt once they all have. Called on
-// every status change while draining, from runReload/SIGHUP, and from
-// the held-gate retry ticker. Bounded and cheap: sends are non-blocking,
-// and a JOB slot always eventually transitions (max_job_duration),
-// producing another status change.
+// slot that hasn't, and starts the exit attempt once they all have. It runs:
+//
+//   - on every status change during a drain
+//   - after runReload accepts a config
+//   - every 30 seconds while a bad config stops the daemon from exiting
+//
+// It returns quickly, because its sends don't block. A slot in JOB changes state
+// within max_job_duration, and that change calls recheck again.
 func (d *drainer) recheck() {
 	d.mu.Lock()
 	reason := d.reason

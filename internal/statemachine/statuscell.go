@@ -87,9 +87,15 @@ func (c *statusCell) isPaused() bool {
 	return c.paused
 }
 
-// setPaused applies a pause/resume and republishes the slot status.
+// setPaused sets the pause flag and, if the flag changed, publishes the slot
+// status. The drainer calls setPaused from a status listener, so publishing on
+// every call would make setPaused and the drainer call each other forever.
 func (c *statusCell) setPaused(p bool) {
 	c.mu.Lock()
+	if c.paused == p {
+		c.mu.Unlock()
+		return
+	}
 	c.paused = p
 	c.status.Paused = p
 	snap := c.status

@@ -30,6 +30,12 @@ func (s *stubSlot) Command(c statemachine.Command) bool {
 	return true
 }
 
+func (s *stubSlot) SetPaused(p bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Paused = p
+}
+
 func (s *stubSlot) Status() statemachine.Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -129,9 +135,11 @@ func TestDrainerWaitsForJobSlot(t *testing.T) {
 	d, stops, stopped := newTestDrainer(busy, idle)
 	d.Start("config reload (rpc): test", "")
 	assertNotStopped(t, stops)
-	// The busy slot got pause+recycle (queued for after the job).
-	if cmds := busy.commands(); len(cmds) < 2 {
-		t.Errorf("busy slot received %d commands, want pause+recycle", len(cmds))
+	if !busy.Status().Paused {
+		t.Error("the drain didn't pause the busy slot")
+	}
+	if cmds := busy.commands(); len(cmds) != 1 || cmds[0].Kind != statemachine.CmdRecycle {
+		t.Errorf("busy slot received %v, want one recycle", cmds)
 	}
 	// The job finishes; the slot lands paused in BACKOFF and the status
 	// change re-evaluates convergence.
@@ -140,25 +148,42 @@ func TestDrainerWaitsForJobSlot(t *testing.T) {
 	waitStopped(t, stopped)
 }
 
-// A slot whose command buffer is full at drain start must still converge:
-// the drainer re-issues on every status change instead of trusting the
-// first send.
-func TestDrainerReissuesDroppedCommands(t *testing.T) {
-	flaky := &stubSlot{st: jobSt, drop: 4} // Start's pause+recycle and one observe's worth dropped
+// The drainer listens to the slots that it pauses, so pausing one calls the
+// drainer again from inside its own loop. The loop must still end, with every
+// slot paused.
+func TestDrainerPausesSlotsItListensTo(t *testing.T) {
+	d, stops, _ := newTestDrainer()
+	for _, st := range []statemachine.State{statemachine.StateBackoff, statemachine.StateListening, statemachine.StateJob} {
+		s := statemachine.NewSlotForTest(string(st), statemachine.Status{State: st})
+		s.OnChange(d.observe)
+		d.slots = append(d.slots, s)
+	}
+	d.Start("config reload (rpc): test", "")
+	for _, s := range d.slots {
+		if st := s.Status(); !st.Paused {
+			t.Errorf("the slot in %s isn't paused", st.State)
+		}
+	}
+	assertNotStopped(t, stops)
+}
+
+// A slot whose command queue is full when the drain starts must still
+// converge: the drainer sends the recycle again on every status change.
+func TestDrainerResendsDroppedRecycle(t *testing.T) {
+	flaky := &stubSlot{st: jobSt, drop: 2} // drops the recycles from Start and the first observe
 	d, _, stopped := newTestDrainer(flaky)
 	d.Start("config reload (rpc): test", "")
 	if got := flaky.commands(); len(got) != 0 {
 		t.Fatalf("expected the first sends to drop, got %v", got)
 	}
-	// Status changes while still draining: re-issue until the buffer accepts.
 	d.observe(jobSt)
 	d.observe(jobSt)
 	cmds := flaky.commands()
-	if len(cmds) != 2 || cmds[0].Kind != statemachine.CmdPause || cmds[1].Kind != statemachine.CmdRecycle {
-		t.Fatalf("re-issue did not land pause+recycle, got %v", cmds)
+	if len(cmds) != 1 || cmds[0].Kind != statemachine.CmdRecycle {
+		t.Fatalf("slot received %v, want one recycle", cmds)
 	}
-	if want := "draining for config reload (rpc): test"; cmds[1].Reason != want {
-		t.Errorf("recycle reason = %q, want %q", cmds[1].Reason, want)
+	if want := "draining for config reload (rpc): test"; cmds[0].Reason != want {
+		t.Errorf("recycle reason = %q, want %q", cmds[0].Reason, want)
 	}
 	flaky.setStatus(stableSt)
 	d.observe(stableSt)

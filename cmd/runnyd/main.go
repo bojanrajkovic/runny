@@ -391,9 +391,7 @@ func run(parent context.Context) error {
 	// force-stop can only be reclaimed by process exit) and the config reload
 	// share one drainer. It drives every slot to a
 	// stable state (wedged, or paused in BACKOFF — running jobs finish
-	// first), re-issuing commands on every status change so a dropped
-	// command or the backoffWait timer-vs-pause race cannot stall the
-	// drain, then exits for a launchd cold start.
+	// first), then exits for a launchd cold start.
 	//
 	// Two-step init: the exitGate closure references d.deferConfigParse, so d
 	// must be declared before its struct literal is evaluated (closures capture

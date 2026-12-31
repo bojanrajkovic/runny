@@ -497,25 +497,30 @@ func TestCommandsResolveSlotByName(t *testing.T) {
 	}
 }
 
-// A slot whose command buffer is full is not accepting commands; the RPCs
-// must say so (Unavailable — a transient, retryable condition, matching
-// InjectDebugKey) instead of succeeding while doing nothing — that silent
-// failure is exactly what this project exists to kill.
-func TestCommandsFailWhenSlotNotAccepting(t *testing.T) {
+// When a slot's command queue is full, Recycle must return Unavailable so that
+// clients know to retry. Pause and Resume don't use the queue, so they must
+// still succeed.
+func TestFullCommandQueueRejectsOnlyRecycle(t *testing.T) {
 	slots := testSlots("mac-1")
-	// No FSM goroutine drains test slots, so filling the buffer sticks.
-	for slots[0].Command(statemachine.Command{Kind: statemachine.CmdPause}) {
+	// No FSM goroutine drains test slots, so the queue stays full.
+	for slots[0].Command(statemachine.Command{Kind: statemachine.CmdRecycle}) {
 	}
 	c := dial(t, newTestServer(slots, nil, nil, nil))
 
 	if _, err := c.Recycle(t.Context(), &runnyv1.RecycleRequest{Slot: "mac-1", Reason: "x"}); status.Code(err) != codes.Unavailable {
-		t.Errorf("Recycle on full buffer: code = %v, want Unavailable", status.Code(err))
+		t.Errorf("Recycle on a full queue: code = %v, want Unavailable", status.Code(err))
 	}
-	if _, err := c.Pause(t.Context(), &runnyv1.PauseRequest{Slot: "mac-1"}); status.Code(err) != codes.Unavailable {
-		t.Errorf("Pause on full buffer: code = %v, want Unavailable", status.Code(err))
+	if _, err := c.Pause(t.Context(), &runnyv1.PauseRequest{Slot: "mac-1"}); err != nil {
+		t.Errorf("Pause on a full queue: %v", err)
 	}
-	if _, err := c.Resume(t.Context(), &runnyv1.ResumeRequest{Slot: "mac-1"}); status.Code(err) != codes.Unavailable {
-		t.Errorf("Resume on full buffer: code = %v, want Unavailable", status.Code(err))
+	if !slots[0].Status().Paused {
+		t.Error("slot isn't paused after Pause returned")
+	}
+	if _, err := c.Resume(t.Context(), &runnyv1.ResumeRequest{Slot: "mac-1"}); err != nil {
+		t.Errorf("Resume on a full queue: %v", err)
+	}
+	if slots[0].Status().Paused {
+		t.Error("slot is still paused after Resume returned")
 	}
 }
 
@@ -741,23 +746,6 @@ func TestResumeRefusedWhileDraining(t *testing.T) {
 	}
 }
 
-// A full command buffer must surface as an error, never a silent drop
-// reported as success — the drainer saturates non-converged slots with
-// re-issued pause+recycle pairs, so a mid-drain operator pause can hit a full
-// buffer. (No Run goroutine drains the 8-deep buffer in this test.)
-func TestPauseFullBufferSurfacesError(t *testing.T) {
-	slots := testSlots("mac-1")
-	for i := 0; i < 8; i++ {
-		slots[0].Command(statemachine.Command{Kind: statemachine.CmdPause})
-	}
-	srv := newTestServer(slots, nil, nil, nil)
-	c := dial(t, srv)
-	_, err := c.Pause(t.Context(), &runnyv1.PauseRequest{Slot: "mac-1"})
-	if err == nil || !strings.Contains(status.Convert(err).Message(), "not accepting commands") {
-		t.Errorf("saturated Pause: err = %v, want 'not accepting commands'", err)
-	}
-}
-
 func TestPauseNoteOnlyWhileDraining(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	c := dial(t, srv)
@@ -950,17 +938,15 @@ func TestStreamLogsRejectsBadRequests(t *testing.T) {
 	}
 }
 
-// Resume's drain guard reads draining() before enqueuing CmdResume, and
-// re-reads after. Simulate drainer.Start racing in between:
-// the first draining() call returns "", the second returns a reason. The
-// handler must return FailedPrecondition and not silently leave the slot
-// running against an active drain.
-func TestResumeDrainRaceIsRefused(t *testing.T) {
-	// Buffered channel of size 1: first draining() call fills it and returns
-	// "" (pre-enqueue check passes); subsequent calls hit default and return
-	// an active drain reason. Goroutine-safe without imports.
+// Resume checks for a drain before and after it writes to the slot. If a drain
+// starts in between, Resume must return FailedPrecondition and pause the slot
+// again.
+func TestResumeUndoneWhenDrainStarts(t *testing.T) {
+	// The first DrainFn call fills the channel and returns an empty reason.
+	// Later calls return a drain reason.
 	called := make(chan struct{}, 1)
-	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
+	slots := testSlots("mac-1")
+	srv := newTestServer(slots, nil, nil, nil)
 	srv.DrainFn = func() DrainState {
 		select {
 		case called <- struct{}{}:
@@ -973,6 +959,9 @@ func TestResumeDrainRaceIsRefused(t *testing.T) {
 	_, err := c.Resume(t.Context(), &runnyv1.ResumeRequest{Slot: "mac-1"})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("Resume mid-drain race: code = %v, want FailedPrecondition", status.Code(err))
+	}
+	if !slots[0].Status().Paused {
+		t.Error("Resume left the slot running during a drain")
 	}
 }
 
@@ -1089,7 +1078,7 @@ func TestRecycleLogsOperator(t *testing.T) {
 	})
 }
 
-// Pause logs the operator after the slot accepts the command.
+// Pause logs the operator after it pauses the slot.
 func TestPauseLogsOperator(t *testing.T) {
 	ring := captureDaemonLog(t)
 	stubUsername(t, "bob")
@@ -1102,8 +1091,8 @@ func TestPauseLogsOperator(t *testing.T) {
 	})
 }
 
-// Resume logs the operator after it enqueues the command and confirms that the
-// daemon still isn't draining.
+// After Resume resumes the slot and confirms that the daemon still isn't
+// draining, it logs the operator.
 func TestResumeLogsOperator(t *testing.T) {
 	ring := captureDaemonLog(t)
 	stubUsername(t, "bob")
@@ -1137,7 +1126,7 @@ func TestLifecycleLogUnknownPeerCred(t *testing.T) {
 func TestRejectedSlotCommandLogsNothing(t *testing.T) {
 	ring := captureDaemonLog(t)
 	slots := testSlots("mac-1")
-	for slots[0].Command(statemachine.Command{Kind: statemachine.CmdPause}) {
+	for slots[0].Command(statemachine.Command{Kind: statemachine.CmdRecycle}) {
 	}
 	srv := newTestServer(slots, nil, nil, nil)
 	if _, err := srv.Recycle(asOperator(t.Context(), 503), &runnyv1.RecycleRequest{Slot: "mac-1"}); err == nil {

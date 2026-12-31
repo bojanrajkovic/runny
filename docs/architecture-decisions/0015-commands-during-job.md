@@ -16,8 +16,8 @@ A slot handles commands during a job:
 | --- | --- |
 | Recycle | Cancels a debug hold that's waiting for the job to end. The job finishes, and its guest is destroyed as usual. |
 | Recycle with `cancel_running_job` | Ends the job and destroys the guest now. |
-| Pause | Pauses the slot after this cycle, and cancels a waiting debug hold. |
-| Resume | Cancels the pause. |
+| Pause | Pauses the slot after this cycle. Cancels a waiting debug hold if the slot is still paused when the job ends. |
+| Resume | Cancels the pause, but leaves a waiting debug hold in place. |
 | Debug | Adds the key and holds the guest when the job ends. |
 
 `runnyctl` sets `cancel_running_job` only if you pass `--force` and it saw a job running. If a job starts just as someone recycles an idle slot, the flag isn't set, so the job finishes.

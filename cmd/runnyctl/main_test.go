@@ -946,14 +946,25 @@ func TestRenderStatusDebugAndArmed(t *testing.T) {
 				DebugHoldArmed: true,
 				Job:            &runnyv1.JobInfo{Name: "build"},
 			},
+			{
+				Slot:           "mac-3",
+				State:          runnyv1.SlotState_SLOT_STATE_JOB,
+				StateEntered:   timestamppb.New(time.Now()),
+				DebugHoldArmed: true,
+				Paused:         true,
+				Job:            &runnyv1.JobInfo{Name: "build"},
+			},
 		},
 	})
 	out := buf.String()
 	if !strings.Contains(out, "DEBUG") || !strings.Contains(out, "auto-releases in") {
 		t.Errorf("DEBUG slot did not render countdown:\n%s", out)
 	}
-	if !strings.Contains(out, "debug hold armed") {
+	if !strings.Contains(out, "debug hold armed (enters DEBUG at job end)") {
 		t.Errorf("armed JOB slot did not render the armed note:\n%s", out)
+	}
+	if !strings.Contains(out, "debug hold armed, but the pause cancels it at job end") {
+		t.Errorf("paused armed JOB slot did not render the note about the pause:\n%s", out)
 	}
 }
 

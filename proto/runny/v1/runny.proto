@@ -158,8 +158,9 @@ message SlotStatus {
   // the hold auto-recycles.
   google.protobuf.Timestamp debug_hold_expires = 16;
   // True iff state == JOB with a debug hold CURRENTLY armed: the slot will
-  // enter DEBUG (not teardown) when the job ends. Cleared the instant the
-  // hold is disarmed (plain recycle, pause) or DEBUG/TEARDOWN is entered.
+  // enter DEBUG (not teardown) when the job ends, unless the slot is paused
+  // at that point. The slot clears this flag as soon as a recycle disarms the
+  // hold or the slot enters DEBUG or TEARDOWN.
   bool debug_hold_armed = 17;
   // Asset filename of the actions-runner tarball ensured this cycle
   // (e.g. "actions-runner-osx-arm64-2.320.0.tar.gz"); set when ENSURE_IMAGE

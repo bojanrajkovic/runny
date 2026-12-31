@@ -254,8 +254,6 @@ type CommandKind int
 
 const (
 	CmdRecycle CommandKind = iota
-	CmdPause
-	CmdResume
 	CmdDebugKey
 )
 
@@ -329,8 +327,9 @@ type Status struct {
 	// only in DEBUG, cleared the instant DEBUG is left.
 	DebugHoldExpires time.Time
 	// DebugHoldArmed is true iff state == JOB with a debug hold currently
-	// armed: the slot will enter DEBUG (not teardown) at job end. Cleared the
-	// instant the hold is disarmed or DEBUG/TEARDOWN is entered.
+	// armed: the slot will enter DEBUG (not teardown) at job end, unless the
+	// slot is paused at that point. The slot clears this flag as soon as a
+	// recycle disarms the hold or the slot enters DEBUG or TEARDOWN.
 	DebugHoldArmed bool
 }
 
@@ -340,6 +339,11 @@ type Slot struct {
 	deps Deps
 
 	cmds chan Command
+
+	// SetPaused sends on wake so that backoffWait checks the pause flag again.
+	// A buffer of one is enough, because backoffWait reads the current flag
+	// after any signal.
+	wake chan struct{}
 
 	// cell holds everything the slot's status lock guards (the Status
 	// snapshot, the watcher list, paused, the failure streak) — see
@@ -362,6 +366,7 @@ func NewSlot(name string, deps Deps) *Slot {
 		name: name,
 		deps: deps,
 		cmds: make(chan Command, CmdBufferSize),
+		wake: make(chan struct{}, 1),
 		cell: newStatusCell(name, deps.Pool),
 	}
 }
@@ -370,10 +375,10 @@ func NewSlot(name string, deps Deps) *Slot {
 // Run() — for tests in other packages (e.g. internal/socket) that need a
 // slot in a specific state, such as LISTENING, without driving a full FSM
 // cycle through the heavy harness in fsm_test.go (package-private, not
-// importable from elsewhere). Only Status, Command, Name, and OnChange are
-// safe to call on the result: deps is left at its zero value except Log
-// (defaulted like NewSlot), so Run — or anything else that reaches into
-// deps.Config/deps.Home — panics on a nil dereference instead of doing
+// importable from elsewhere). Only Status, Command, SetPaused, Name, and
+// OnChange are safe to call on the result: deps is left at its zero value
+// except Log (defaulted like NewSlot), so Run — or anything else that reaches
+// into deps.Config/deps.Home — panics on a nil dereference instead of doing
 // something benign. Not for production use: nothing outside a _test.go file
 // should call this.
 func NewSlotForTest(name string, status Status) *Slot {
@@ -384,7 +389,7 @@ func NewSlotForTest(name string, status Status) *Slot {
 		name: name,
 		deps: Deps{Log: slog.Default().With("slot", name)},
 		cmds: make(chan Command, CmdBufferSize),
-		cell: &statusCell{status: status},
+		cell: &statusCell{status: status, paused: status.Paused},
 	}
 }
 
@@ -399,10 +404,22 @@ func (s *Slot) Command(c Command) bool {
 	}
 }
 
+// SetPaused pauses or resumes the slot. A pause takes effect at the next
+// BACKOFF, so the current cycle finishes first. A resume wakes a slot that is
+// waiting in BACKOFF. Any goroutine can call SetPaused.
+func (s *Slot) SetPaused(p bool) {
+	s.cell.setPaused(p)
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
 // OnChange registers a status listener (the socket server's watch feed, the
-// daemon's wedge watcher). Listeners are called in registration order, off
-// the slot's lock, and synchronously on FSM goroutines — they must not
-// block (fan out through a buffered channel like the socket server does).
+// daemon's wedge watcher). The slot calls listeners in registration order,
+// without holding its lock. The calls run on the goroutine that changed the
+// status, such as the one that called SetPaused. Listeners must not block (fan
+// out through a buffered channel like the socket server does).
 func (s *Slot) OnChange(fn func(Status)) {
 	s.cell.onChangeAppend(fn)
 }
@@ -454,7 +471,7 @@ func (s *Slot) markWedged() {
 }
 
 // backoffWait sits in BACKOFF until the backoff timer elapses and the slot
-// is unpaused. Commands are serviced here too (resume, mainly).
+// is unpaused. It also handles queued commands.
 func (s *Slot) backoffWait(ctx context.Context) error {
 	wait := s.currentBackoff()
 	s.setState(StateBackoff, func(st *Status) {
@@ -472,8 +489,8 @@ func (s *Slot) backoffWait(ctx context.Context) error {
 	// here would otherwise race a zero backoff timer and reach this cycle's
 	// runCycle watcher, canceling a healthy boot (the stale-recycle class,
 	// §0); discarding it makes "recycle a slot that no longer exists" the
-	// no-op handleIdleCommand already treats it as. A CmdDebugKey is replied
-	// "expired"; pause/resume are idempotent and applied.
+	// no-op handleIdleCommand already treats it as. handleIdleCommand replies
+	// "expired" to an expired CmdDebugKey.
 drain:
 	for {
 		select {
@@ -495,6 +512,7 @@ drain:
 			return ctx.Err()
 		case <-timer.C:
 			ready = true
+		case <-s.wake:
 		case cmd := <-s.cmds:
 			s.handleIdleCommand(cmd)
 		}
@@ -503,10 +521,6 @@ drain:
 
 func (s *Slot) handleIdleCommand(cmd Command) {
 	switch cmd.Kind {
-	case CmdPause:
-		s.setPaused(true)
-	case CmdResume:
-		s.setPaused(false)
 	case CmdRecycle:
 		// Nothing to recycle while idle.
 	case CmdDebugKey:
@@ -522,12 +536,6 @@ func (s *Slot) handleIdleCommand(cmd Command) {
 
 func (s *Slot) isPaused() bool {
 	return s.cell.isPaused()
-}
-
-// setPaused applies a pause/resume and republishes the slot status; see
-// statusCell.setPaused.
-func (s *Slot) setPaused(p bool) {
-	s.cell.setPaused(p)
 }
 
 func (s *Slot) currentBackoff() time.Duration {

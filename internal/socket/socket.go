@@ -563,14 +563,12 @@ func (s *Server) Recycle(ctx context.Context, req *runnyv1.RecycleRequest) (*run
 }
 
 func (s *Server) Pause(ctx context.Context, req *runnyv1.PauseRequest) (*runnyv1.PauseResponse, error) {
-	// A full command buffer (the drainer saturates non-converged slots with
-	// re-issued pause+recycle pairs) must surface as an error, never a silent
-	// drop reported as success — the silent-failure-proofness invariant.
-	slot, err := s.command(req.GetSlot(), statemachine.Command{Kind: statemachine.CmdPause})
+	slot, err := s.findSlot(req.GetSlot())
 	if err != nil {
 		return nil, err
 	}
-	logOperatorCommand(ctx, "pause", slot)
+	slot.SetPaused(true)
+	logOperatorCommand(ctx, "pause", slot.Name())
 	resp := &runnyv1.PauseResponse{}
 	// Pause during a drain is allowed (idempotent; the drain wants slots
 	// paused anyway) but the operator must learn it is in-memory: the
@@ -583,27 +581,25 @@ func (s *Server) Pause(ctx context.Context, req *runnyv1.PauseRequest) (*runnyv1
 }
 
 func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runnyv1.ResumeResponse, error) {
-	// A resume mid-drain would silently fight the drainer (which re-issues
-	// pause until convergence); refuse with the cause instead. The gate read
-	// and the command enqueue are not atomic: drainer.Start can set d.reason
-	// in between, so re-check after enqueuing and undo if a drain raced in.
+	// During a drain, the drainer would pause the slot again, so reject the
+	// resume and return the reason. A drain can also start between this check
+	// and SetPaused, so check again afterward, and pause the slot if the daemon
+	// is draining.
 	if d := s.drainState().Reason; d != "" {
 		return nil, status.Errorf(codes.FailedPrecondition, "daemon is draining: %s; resume after the respawn", d)
 	}
-	slot, err := s.command(req.GetSlot(), statemachine.Command{Kind: statemachine.CmdResume})
+	slot, err := s.findSlot(req.GetSlot())
 	if err != nil {
 		return nil, err
 	}
+	slot.SetPaused(false)
 	if d := s.drainState().Reason; d != "" {
-		// A drain started between the gate read and the command enqueue.
-		// Best-effort undo: if the buffer is full the drainer's re-issue loop
-		// (observe→recheck→CmdPause) covers the gap on the next FSM transition,
-		// so a dropped undo does not permanently stall the drain.
-		_, _ = s.command(req.GetSlot(), statemachine.Command{Kind: statemachine.CmdPause})
+		slot.SetPaused(true)
 		return nil, status.Errorf(codes.FailedPrecondition, "daemon is draining: %s; resume after the respawn", d)
 	}
-	// After the undo re-check: a raced-and-undone resume never claims applied.
-	logOperatorCommand(ctx, "resume", slot)
+	// Log after the second check, so the log includes only resumes that took
+	// effect.
+	logOperatorCommand(ctx, "resume", slot.Name())
 	return &runnyv1.ResumeResponse{}, nil
 }
 

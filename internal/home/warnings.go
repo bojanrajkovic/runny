@@ -9,7 +9,7 @@ import (
 // structurally valid, but a value is almost certainly an operator mistake.
 // Warnings never block a load — they feed the OK/Warn/Error verdict of the
 // config-compat gate. Kind is a stable, machine-readable class (part of the
-// -test-config JSON contract the Swift app and runnyctl both parse); Message is
+// -test-config JSON contract runnyctl parses); Message is
 // the human-readable detail.
 type Warning struct {
 	Kind    string `json:"kind"`

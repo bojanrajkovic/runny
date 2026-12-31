@@ -38,14 +38,10 @@ jobs:
           path: ~/.cache/bazel
           key: bazel-ubuntu-26.04-${{ hashFiles('MODULE.bazel', '.mise.toml') }}
           restore-keys: bazel-ubuntu-26.04-
-      # rules_apple resolves the Apple toolchain during analysis, which
-      # hard-fails on Linux before incompatible-target skipping can apply — so
-      # target_compatible_with can't prune the macOS app from a //... build
-      # here (bazel#12897). Exclude it explicitly; the macOS job builds it.
       - name: build
-        run: mise x -- bazel build --config=ci -- //... -//apps/Runny/...
+        run: mise x -- bazel build --config=ci //...
       - name: test
-        run: mise x -- bazel test --config=ci -- //... -//apps/Runny/...
+        run: mise x -- bazel test --config=ci //...
       # Windows hosts are a runner target (Hyper-V-backed guests): keep the
       # daemon and CLI cross-compiling for windows/amd64. This also covers the
       # in-graph proto package a plain `GOOS=windows go build` can't resolve.
@@ -98,8 +94,7 @@ jobs:
   # was macOS LaunchDaemon-only with no Windows SCM equivalent — which stopped
   # being true when the SCM installer landed, leaving the one package that
   # installs the daemon as a Windows service with no CI executing its tests on
-  # Windows at all. apps/Runny stays excluded: it is a SwiftUI target that
-  # cannot build off darwin.
+  # Windows at all.
   windows:
     name: build + test (windows)
     runs-on: windows-2025
@@ -128,21 +123,19 @@ jobs:
       # natively, so this sidesteps the escaping problem entirely.
       - name: build
         shell: bash
-        run: mise x -- bazel --output_base=C:/b build --config=ci -- //... -//apps/Runny/...
+        run: mise x -- bazel --output_base=C:/b build --config=ci //...
       # Bazel's local test sandbox doesn't pass USERPROFILE through by
       # default on windows (unlike HOME on unix) — os.UserHomeDir needs it.
       - name: test
         shell: bash
-        run: mise x -- bazel --output_base=C:/b test --config=ci --test_env=USERPROFILE -- //... -//apps/Runny/...
+        run: mise x -- bazel --output_base=C:/b test --config=ci --test_env=USERPROFILE //...
 
   # The race detector, on its own job because the instrumented rebuild runs
   # ~2-10x slower than the default test path (.bazelrc test:race). macOS so
   # the cgo/vz packages are race-tested too, not just pure-Go — the FSM's
   # goroutine-per-slot design and the oci errgroup are exactly the
   # unsynchronized-shared-state surface this catches (it would have caught the
-  # OperatorKeys race before review). The Swift app is excluded: the race flag
-  # is Go-only (--@rules_go//go/config:race), so building it here is wasted
-  # work the macos job already does. A distinct cache key keeps the
+  # OperatorKeys race before review). A distinct cache key keeps the
   # race-instrumented objects from thrashing the non-race macOS cache.
   race:
     name: build + test (race)
@@ -158,13 +151,11 @@ jobs:
           key: bazel-${{ runner.os }}-race-${{ hashFiles('MODULE.bazel', '.mise.toml') }}
           restore-keys: bazel-${{ runner.os }}-race-
       - name: test (race)
-        run: mise x -- bazel test --config=ci --config=race -- //... -//apps/Runny/...
+        run: mise x -- bazel test --config=ci --config=race //...
 
-  # Combined Go+Swift lcov report, uploaded to Codecov for visibility only —
+  # Combined lcov report, uploaded to Codecov for visibility only —
   # codecov.yml turns off the project/patch status checks, so a coverage
-  # drop never fails a PR. macOS so the Swift side is included; the
-  # coverage config's --linkopt=--coverage (.bazelrc) is what makes that
-  # link succeed at all.
+  # drop never fails a PR. It runs on macOS to include the cgo/vz packages.
   coverage:
     name: coverage (informational)
     runs-on: macos-26
@@ -184,7 +175,7 @@ jobs:
           key: bazel-${{ runner.os }}-coverage-${{ hashFiles('MODULE.bazel', '.mise.toml') }}
           restore-keys: bazel-${{ runner.os }}-coverage-
       - name: coverage
-        run: mise x -- bazel coverage --config=ci --combined_report=lcov -- //...
+        run: mise x -- bazel coverage --config=ci --combined_report=lcov //...
       - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -246,23 +237,14 @@ jobs:
       - name: build (cold, stamped, ad-hoc signed)
         # codesign_binary defaults to ad-hoc ('-') when CODESIGN_IDENTITY is
         # unset; Developer ID signing requires cert secrets on the release
-        # environment (see CONTRIBUTING.md "Codesigning tiers"). The app dmg
-        # additionally needs --embed_label so apple_bundle_version stamps
-        # CFBundleShortVersionString/CFBundleVersion. Bundle version fields
-        # are numeric-only, so the bundle carries the bare x.y.z; the full
-        # pre-release label (x.y.z-beta.<count>.<sha>) rides the artifact filename
-        # and the Go binaries' stamps (ADR-0010 identifiability, within
-        # Apple's constraint).
+        # environment (see CONTRIBUTING.md "Codesigning tiers").
         run: |
           VERSION="$(mise x -- tools/version.sh)"
           echo "runny version: $VERSION"
           mise x -- bazel build --config=ci --config=release \
-            --embed_label="$VERSION" \
-            //cmd/runnyd:runnyd_signed //cmd/runnyctl:runnyctl_signed \
-            //apps/Runny:Runny_dmg
+            //cmd/runnyd:runnyd_signed //cmd/runnyctl:runnyctl_signed
           cp bazel-bin/cmd/runnyd/runnyd_signed.bin runnyd
           cp bazel-bin/cmd/runnyctl/runnyctl_signed.bin runnyctl
-          cp bazel-bin/apps/Runny/Runny_dmg.dmg Runny.dmg
           ./runnyctl version
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: github.event_name == 'push'
@@ -270,11 +252,9 @@ jobs:
           subject-path: |
             runnyd
             runnyctl
-            Runny.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runny-darwin-arm64
           path: |
             runnyd
             runnyctl
-            Runny.dmg

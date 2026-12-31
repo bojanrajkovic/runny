@@ -367,7 +367,7 @@ func TestParseDeferralCheckNoResolvedTarget(t *testing.T) {
 // "" off the system home): deferral is system-daemon-only, so the original
 // config-parse failure must stand UNCHANGED — not the misleading
 // respawn-target-config (which would tell the operator to check a symlink that
-// has nothing to do with a per-user agent's bundle-relative respawn).
+// has nothing to do with a per-user agent).
 func TestParseDeferralCheckNonSystemDaemon(t *testing.T) {
 	configParseFail := []socket.DoctorCheck{{Name: "config-parse", OK: false, Detail: "yaml: error"}}
 	alwaysOK := configTester(func(_ context.Context, _, _ string) bool { return true })
@@ -379,11 +379,10 @@ func TestParseDeferralCheckNonSystemDaemon(t *testing.T) {
 
 // deferralPlistPath yields a path to consult ONLY for the system daemon, and
 // only on a platform that has a respawn target at all. A per-user agent (any
-// other home) gets "" because it respawns from a bundle-relative BundleProgram,
-// not this plist, and consulting the system plist would test the wrong binary
-// (mirrors respawn.TargetVersion's home guard). Off darwin every home gets ""
-// because no newer binary can be staged at the respawn path in the first place
-// (systemRespawnTargetPath).
+// other home) gets "", because the system daemon's plist, the only one that
+// runnyd reads, names the wrong binary for that agent. Off darwin every home
+// gets "" because no newer binary can be staged at the respawn path in the first
+// place (systemRespawnTargetPath).
 func TestDeferralPlistPath(t *testing.T) {
 	got := deferralPlistPath(home.Dir(home.SystemHomeDir))
 	if runtime.GOOS == "darwin" {

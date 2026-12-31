@@ -1198,10 +1198,9 @@ func TestConnHintPassesThroughNonUnavailable(t *testing.T) {
 	}
 }
 
-// status mirrors the app's grant card for the headless operator: a DENIED grant
-// (runnyd can't reach the guest subnet) is loud, UNKNOWN is a proactive note,
-// and the healthy/absent states stay quiet so routine status output isn't
-// cluttered.
+// A DENIED grant (runnyd can't reach the guest subnet) is loud, UNKNOWN is a
+// proactive note, and the healthy/absent states stay quiet so routine status
+// output isn't cluttered.
 func TestLocalNetworkNote(t *testing.T) {
 	if s := localNetworkNote(runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_DENIED); !strings.Contains(s, "DENIED") {
 		t.Errorf("DENIED note = %q, want it to flag the denial", s)

@@ -897,8 +897,7 @@ func TestSnapshotCarriesProtocolVersion(t *testing.T) {
 }
 
 // The grant signal is published verbatim from the injected sampler; nil
-// (non-darwin or unwired) leaves it UNSPECIFIED — the app's "show no affordance"
-// case, never a false DENIED.
+// (non-darwin or unwired) leaves it UNSPECIFIED, never a false DENIED.
 func TestSnapshotCarriesLocalNetworkGrant(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	if got := srv.snapshot().GetLocalNetworkGrant(); got != runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNSPECIFIED {

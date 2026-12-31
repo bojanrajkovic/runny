@@ -1,4 +1,4 @@
-<img src="apps/Runny/Resources/AppIcon.xcassets/AppIcon.appiconset/icon_128.png" width="128" align="right" alt="Runny app icon">
+<img src="docs/icon.png" width="128" align="right" alt="runny icon">
 
 # runny
 
@@ -24,7 +24,6 @@ runny uses the same image format as [tart](https://github.com/cirruslabs/tart), 
 
 - **`runnyd`** is the daemon that runs the virtual machines.
 - **`runnyctl`** is the command-line tool. It shows status and logs, explains failures, and changes the config.
-- **Runny** is a macOS menu bar app. It shows the same status and logs, and can install the daemon and start it when you log in.
 
 ## Documentation
 
@@ -33,7 +32,6 @@ runny uses the same image format as [tart](https://github.com/cirruslabs/tart), 
 | [Running runny](docs/deploy.md) | Configuration, upgrades, telemetry, and troubleshooting |
 | [Security](docs/security.md) | What runny protects, and what it doesn't |
 | [How runnyd works](docs/architecture/runnyd.md) | The job cycle, failures, and restarts |
-| [How the Runny app works](docs/architecture/runny-app.md) | Connection states and updates |
 | [Decision records](docs/architecture-decisions/) | Why runny works this way |
 | [Contributing](CONTRIBUTING.md) | Building, testing, and releasing |
 

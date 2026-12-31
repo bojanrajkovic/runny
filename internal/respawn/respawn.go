@@ -50,13 +50,10 @@ func ExecRunner(ctx context.Context, path string) (string, error) {
 }
 
 // TargetVersion resolves the binary launchd would respawn the daemon at home as
-// and reads its raw version string. ok=false (stay quiet) when the daemon is not
-// the system daemon — a per-user agent respawns from a bundle-relative
-// BundleProgram, out of scope here — or the respawn target can't be resolved or
-// read.
+// and reads its raw version string. ok=false (stay quiet) when the respawn
+// target can't be resolved or read, and for any daemon except the system daemon,
+// because this package reads only the system daemon's plist.
 func TargetVersion(ctx context.Context, h home.Dir) (version string, ok bool) {
-	// Channel: only the system daemon respawns from a LaunchDaemon plist. A
-	// per-user agent at ~/.runny has none — stay quiet without touching disk.
 	if h.String() != home.SystemHomeDir {
 		return "", false
 	}

@@ -48,6 +48,6 @@ func refuseSystemOperator(operator string) error {
 	return nil
 }
 
-// preflightPerUserAgent is a no-op: the app and its per-user LaunchAgent are
-// macOS-only.
+// preflightPerUserAgent is a no-op, because only macOS has per-user
+// LaunchAgents.
 func preflightPerUserAgent(string) error { return nil }

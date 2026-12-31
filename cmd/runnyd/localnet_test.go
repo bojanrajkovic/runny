@@ -36,7 +36,7 @@ func TestLocalNetworkReachSkipsWithoutVmnet(t *testing.T) {
 
 // Only a routing error is the TCC-denial signature; a timeout (or other
 // ambiguous error) must NOT read as denied — else a slow gateway at guest boot
-// pops a false red "access denied" card.
+// raises a false alarm.
 func TestDeniedErr(t *testing.T) {
 	if !deniedErr(syscall.EHOSTUNREACH) {
 		t.Error("'no route to host' must read as denied — the TCC-denial signature")
@@ -56,7 +56,7 @@ func TestDeniedErr(t *testing.T) {
 }
 
 // Without a vmnet interface the daemon cannot determine its grant, so the honest
-// classification is UNKNOWN — which the app renders as "prompt may be pending",
+// classification is UNKNOWN — which runnyctl reports as unconfirmed,
 // never a false REACHABLE or DENIED.
 func TestLocalNetworkGrantUnknownWithoutVmnet(t *testing.T) {
 	if vmnetInterfaceUp() {
@@ -74,7 +74,8 @@ func TestLocalNetworkGrantUnknownWithoutVmnet(t *testing.T) {
 
 // The sampler must push a fresh snapshot to watchers whenever the grant CHANGES
 // (including the first sample), not wait out the 30s heartbeat — else the
-// proactive card lands up to ~45s late, undermining the before-first-dial warning.
+// warning could arrive up to ~45s late, after the first guest dial has already
+// failed.
 func TestLocalNetworkSamplerNotifiesOnlyOnChange(t *testing.T) {
 	var count int
 	s := &localNetworkSampler{onChange: func() { count++ }}

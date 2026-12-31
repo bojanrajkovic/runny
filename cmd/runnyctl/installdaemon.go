@@ -233,9 +233,10 @@ func perUserAgentGuard(operator, guiTarget string, reg launchd.Result) (refuse e
 	case launchd.Registered:
 		return fmt.Errorf(
 			"a per-user runnyd LaunchAgent is registered for %s (%s). After you install the system daemon, "+
-				"runnyctl can't connect to the per-user one. Remove the LaunchAgent first: run `runnyctl uninstall-daemon --user` as "+
-				"that user, turn the daemon off in the Runny app, or run `launchctl bootout %s`. Then re-run "+
-				"`sudo runnyctl install-daemon`",
+				"runnyctl can't connect to the per-user daemon. Remove the LaunchAgent first. If runnyctl installed it, "+
+				"run `runnyctl uninstall-daemon --user` as that user. If the Runny app installed it, run "+
+				"`brew uninstall --cask runny-app` (or `runny-app-beta` for the beta) as that user to remove the app and "+
+				"unload its agent. If another program installed it, run `launchctl bootout %s`. Then re-run `sudo runnyctl install-daemon`",
 			operator, guiTarget, guiTarget,
 		), ""
 	case launchd.Indeterminate:

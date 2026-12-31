@@ -51,9 +51,9 @@ func (a *UserAgent) Install(ctx context.Context, runnydPath string, dir home.Dir
 		case err != nil:
 			return fmt.Errorf("couldn't check whether %s is already loaded: %w", a.target(), err)
 		case loaded:
-			return fmt.Errorf("%s is already loaded, but %s doesn't exist, so another program (usually the Runny app) "+
-				"installed it. Turn the daemon off in the Runny app, or run `launchctl bootout %s`. "+
-				"Then run this command again", a.target(), a.PlistPath(), a.target())
+			return fmt.Errorf("%s is already loaded, but %s doesn't exist, so another program installed it. "+
+				"If the Runny app installed it, run `brew uninstall --cask runny-app` (or `runny-app-beta` for "+
+				"the beta) to remove the app and unload its agent. Otherwise, run `launchctl bootout %s`. Then run this command again", a.target(), a.PlistPath(), a.target())
 		}
 	}
 	if err := dir.Ensure(); err != nil {

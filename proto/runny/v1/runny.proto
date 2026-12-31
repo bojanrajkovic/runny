@@ -1,6 +1,5 @@
 // The runny.v1 control contract, served by runnyd over its unix socket.
-// runnyctl and RunnyBar are sibling clients of this service; anything one can
-// do, the other can, by construction (ADR-0006).
+// Clients reach the daemon only through this service (ADR-0006).
 syntax = "proto3";
 
 package runny.v1;
@@ -225,9 +224,8 @@ message GetStatusRequest {}
 //
 // Adding a value here is likewise un-gated: it has never shipped in a release, so
 // no client knows only the older values. A client that did see an unknown value
-// degrades cleanly to "no affordance" (runnyctl prints nothing; the app's
-// @unknown default hides the card) and falls back to the local-network doctor
-// check + the startup log.
+// degrades cleanly to "no affordance" (runnyctl prints nothing) and falls back
+// to the local-network doctor check + the startup log.
 enum LocalNetworkGrant {
   // The daemon does not publish this signal (predates the field) or has not yet
   // sampled, and on non-darwin builds. Clients show no grant affordance and rely

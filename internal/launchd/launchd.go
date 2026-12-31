@@ -1,8 +1,8 @@
 // Package launchd probes whether a launchd job is registered, via a bounded
-// `launchctl print`. It is the Go sibling of the app's Swift LaunchdProbe and the
-// shared home for the registration probe used by both `runnyd -doctor` (the
-// competing-registration check) and `runnyctl install-daemon` (the per-user-agent
-// guard) — the no-unbounded-operations invariant applied to a local launchctl exec.
+// `launchctl print`. It is the shared home for the registration probe used by
+// both `runnyd -doctor` (the competing-registration check) and `runnyctl
+// install-daemon` (the per-user-agent guard) — the no-unbounded-operations
+// invariant applied to a local launchctl exec.
 package launchd
 
 import (
@@ -12,10 +12,9 @@ import (
 	"time"
 )
 
-// Result is the tri-state outcome of a registration probe, mirroring the Swift
-// LaunchdProbeResult. Indeterminate is the zero value and the fail-closed
-// direction — a probe that wedged, was denied, or timed out is reported as
-// Indeterminate, never mistaken for NotRegistered.
+// Result is the tri-state outcome of a registration probe. Indeterminate is the
+// zero value and the fail-closed direction — a probe that wedged, was denied, or
+// timed out is reported as Indeterminate, never mistaken for NotRegistered.
 type Result int
 
 const (

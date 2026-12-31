@@ -53,11 +53,11 @@ func TestLocalNetworkReachFailsWhenOrphaned(t *testing.T) {
 
 // The orphaned context must report the distinct SELF_DAEMONIZED grant, never
 // DENIED — unconditionally, even once a vmnet interface is up (the live probe
-// would otherwise return DENIED). runnyctl and the app render DENIED as "grant
-// Local Network in System Settings", a dead end for a self-daemonized daemon;
-// SELF_DAEMONIZED instead carries the launch-context remediation (start via
-// launchd or run foreground). The cause is also on the local-network doctor
-// check + the startup log.
+// would otherwise return DENIED). For DENIED, runnyctl tells the operator to
+// grant Local Network access, which doesn't help a self-daemonized daemon. For
+// SELF_DAEMONIZED, it tells the operator to start runnyd through launchd or in
+// the foreground. The cause is also on the local-network doctor check + the
+// startup log.
 func TestLocalNetworkGrantSelfDaemonizedWhenOrphaned(t *testing.T) {
 	defer func(orig func() launchContext) { launchContextNow = orig }(launchContextNow)
 	launchContextNow = func() launchContext { return launchOrphaned }

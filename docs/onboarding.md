@@ -4,12 +4,11 @@ This guide explains how to install runny on a Mac and run your first job. For Wi
 
 You need an Apple Silicon Mac with macOS Sequoia (15.0) or later.
 
-First, choose how to install runny. You can use only one of these on each Mac:
+First, choose how to run runny. You can use only one of these on each Mac:
 
 | | Desktop | Headless |
 | --- | --- | --- |
 | Best for | A Mac that you log in to | A server that nobody logs in to |
-| What you install | The Runny app, which includes the `runnyd` daemon and the `runnyctl` command | `runnyd` and `runnyctl` |
 | When runny runs | While you're logged in | Always |
 | Config folder | `~/.runny/` | `/Library/Application Support/runny/` |
 | Name in the other pages | Per-user agent | System daemon |
@@ -30,21 +29,11 @@ If you add a permission after you install the App, the organization or repositor
 
 ## 2. Install runny
 
-**Desktop:**
-
-```sh
-brew install --cask bojanrajkovic/tap/runny-app
-```
-
-You can also download the `.dmg` from the [Releases](https://github.com/bojanrajkovic/runny/releases) page and drag the app to `/Applications`. The `.dmg` doesn't put `runnyctl` on your `PATH`, so run it as `/Applications/Runny.app/Contents/MacOS/runnyctl`.
-
-Don't open the app yet, because it needs a config first.
-
-**Headless:**
-
 ```sh
 brew install bojanrajkovic/tap/runny
 ```
+
+This installs two programs, `runnyd` and `runnyctl`. Step 4 sets up `runnyd` to run as a daemon.
 
 ## 3. Write the config
 
@@ -86,7 +75,13 @@ By default, runny ends a job after two hours. [Time limits and retention](deploy
 
 ## 4. Start the daemon
 
-**Desktop:** open the Runny app and turn on **Settings → Daemon → Start runnyd at login**. When the first guest starts, macOS asks whether `runnyd` can find devices on your local network. Allow it, because runnyd connects to its guests over that network.
+**Desktop:** log in at the Mac's desktop, and install the daemon without `sudo`:
+
+```sh
+runnyctl install-daemon --user
+```
+
+When the first guest starts, macOS asks whether `runnyd` can find devices on your local network. Allow it, because runnyd connects to its guests over that network. [Per-user agent](deploy.md#per-user-agent) has more details.
 
 **Headless:** install the daemon with your config:
 

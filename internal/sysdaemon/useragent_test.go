@@ -104,8 +104,10 @@ func TestUserAgentInstallRefusesAnAgentItDidNotInstall(t *testing.T) {
 	if err == nil {
 		t.Fatal("Install must refuse when the job is loaded and its plist is missing")
 	}
-	if !strings.Contains(err.Error(), "launchctl bootout "+testAgentTarget) {
-		t.Errorf("error %q must include the bootout command", err)
+	for _, want := range []string{"launchctl bootout " + testAgentTarget, "brew uninstall --cask runny-app"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q must include %q", err, want)
+		}
 	}
 	for _, p := range []string{runnyHome.String(), a.LaunchAgentsDir} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {

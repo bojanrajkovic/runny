@@ -72,8 +72,9 @@ func run(parent context.Context) error {
 	testConfig := flag.String("test-config", "", "validate a config file (local checks only), print a JSON verdict, and exit")
 	flag.Parse()
 
-	// Side-effect-free: no home, no config, no lock — so it works against an
-	// uninstalled binary (the bundled-app exec probe) and a misconfigured host.
+	// -version returns before runnyd opens the home, the config, or the lock, so
+	// it works on a misconfigured host. respawn.TargetVersion uses it to read
+	// the version of a binary that isn't running yet.
 	if *showVersion {
 		fmt.Println(version)
 		return nil
@@ -81,7 +82,7 @@ func run(parent context.Context) error {
 
 	// The config-compat gate: the NEW binary validates the in-place config with
 	// local checks only and prints a JSON verdict. Side-effect-free like -version
-	// (no home, no lock, no network), so the bundled/on-disk new binary can run
+	// (no home, no lock, no network), so the new on-disk binary can run
 	// it before an upgrade commits — answering "will the new binary accept this
 	// config?", the question the old daemon's reload preflight structurally can't.
 	if *testConfig != "" {
@@ -446,11 +447,11 @@ func run(parent context.Context) error {
 	// rather than the 30s heartbeat.
 	d.onProgress = srv.NotifyProgress
 
-	// Publish the daemon's Local Network (TCC) grant so the app can surface the
-	// grant affordance proactively — before the first guest dial fails as "no
-	// route to host". Sampled off the status hot path (a probe dial is up to 2s)
-	// and cached; darwin-only, since the grant and the vmnet subnet it gates are
-	// macOS concepts — the doctor's local-network check gates on GOOS the same way.
+	// Publish the daemon's Local Network (TCC) grant so clients can warn about a
+	// missing grant before the first guest dial fails with "no route to host".
+	// Sampled off the status hot path (a probe dial is up to 2s) and cached;
+	// darwin-only, since the grant and the vmnet subnet it gates are macOS
+	// concepts — the doctor's local-network check gates on GOOS the same way.
 	if runtime.GOOS == "darwin" {
 		// Wire the read Fn AND the change hook before starting the goroutine, so the
 		// first sample's notify pushes a snapshot that already reads the sampler.
@@ -646,12 +647,11 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 	// runs until draining, so setting it pre-Start is safe; it also covers the
 	// merge case (a wedge drain a later UpgradeReload joins mid-flight).
 	//
-	// System-daemon-only, same as the preflight deferral: a non-system daemon
-	// (deferralPlistPath == "") respawns from a bundle-relative BundleProgram,
-	// not the system plist, so it can't defer. Gating the flag here keeps the
-	// exit gate consistent with the preflight — both refuse a per-user agent's
-	// unparseable config honestly instead of pointing at a respawn target it
-	// doesn't have.
+	// System-daemon-only, same as the preflight deferral: runnyd reads the
+	// respawn target only from the system daemon's plist, so deferralPlistPath
+	// returns "" for any other daemon. With this condition, the exit gate and
+	// the preflight both report the parse error for a per-user agent, instead of
+	// a respawn-target error.
 	if deferToRespawnTarget && deferralPlistPath(dir) != "" {
 		d.SetDeferConfigParse()
 	}

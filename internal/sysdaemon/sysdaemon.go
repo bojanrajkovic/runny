@@ -25,11 +25,10 @@ import (
 	"github.com/bojanrajkovic/runny/internal/opacl"
 )
 
-// Label is the launchd job label. The system LaunchDaemon, UserAgent's
-// LaunchAgent, and the app's LaunchAgent all use it. The LaunchDaemon is in the
-// system/ domain, and both LaunchAgents are in gui/. The label MUST stay in sync
-// with the app's bundled LaunchAgent plist and its DaemonOwnership.canonicalLabel
-// — Swift can't import this const.
+// Label is the launchd job label. The system LaunchDaemon uses it in the system/
+// domain, and UserAgent's LaunchAgent uses it in gui/. Don't change it. runnyctl
+// finds installed daemons by this label, so with a new label it couldn't find
+// the daemons that older versions installed.
 const Label = "com.coderinserepeat.runnyd"
 
 // ServiceUser/ServiceGroup is the dedicated, hidden, home-less account runnyd

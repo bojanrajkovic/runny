@@ -8,7 +8,7 @@ runnyd reads its config once, at startup. Restarting it by hand ends running job
 
 ## Decision
 
-`runnyctl reload`, the app, and `SIGHUP` all start the same process:
+`runnyctl reload` and `SIGHUP` both start the same process:
 
 1. **Check the new config.** runnyd runs the same checks as at startup, including GitHub permissions and image names. If one fails, it rejects the reload and changes nothing.
 2. **Drain.** Each slot finishes its job and pauses, as in [ADR-0012](0012-wedged-guest-escalation.md).

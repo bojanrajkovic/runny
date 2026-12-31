@@ -1,4 +1,4 @@
-"""Target platforms. runnyd/RunnyBar are macOS arm64; pure-Go packages test anywhere."""
+"""Target platforms. runnyd boots macOS guests on macOS arm64; tests for pure-Go packages run on any platform."""
 
 platform(
     name = "macos_arm64",

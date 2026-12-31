@@ -1,14 +1,14 @@
-# ADR-0001: Go for the daemon and CLI, Swift for the app only
+# ADR-0001: Go for the daemon and CLI
 
 **Status:** Accepted (2026-06-07)
 
 ## Context
 
-runny replaced a Swift daemon that hung because its SSH connections had no time limits. The new daemon controls its guests over SSH, and a guest that has just booted can stop responding at any step, so every connection step needs a limit. An all-Swift repository would let the daemon and app share code, so we evaluated Apple's `swift-nio-ssh` library.
+runny replaced a Swift daemon that hung because its SSH connections had no time limits. The new daemon controls its guests over SSH, and a guest that has just booted can stop responding at any step, so every connection step needs a limit. We considered Go, and a new Swift daemon built on Apple's `swift-nio-ssh` library.
 
 ## Decision
 
-`runnyd` and `runnyctl` are Go. Only the macOS app is Swift. The app talks to the daemon through the same protobuf API as `runnyctl` ([ADR-0006](0006-monorepo-layout-protobuf-contract.md)).
+`runnyd` and `runnyctl` are Go. `runnyctl` talks to the daemon through a protobuf API ([ADR-0006](0006-protobuf-api.md)).
 
 ## Rejected alternatives
 
@@ -16,5 +16,4 @@ runny replaced a Swift daemon that hung because its SSH connections had no time 
 
 ## Consequences
 
-- The daemon and app share an API, not code.
 - The macOS daemon calls Virtualization.framework through cgo, Go's bridge to C, so it builds only on a Mac. The Windows daemon also builds on other platforms.

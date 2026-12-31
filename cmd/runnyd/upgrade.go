@@ -31,9 +31,9 @@ type upgradeNotice struct {
 // observe logs the upgrade hint on the TRANSITION into "behind" for a given
 // target core, and again only if the target core changes (a second upgrade
 // landed) — never every tick. A same-core rebuild of the on-disk binary can't
-// re-pop a dismissed warning, mirroring the app's banner. It stays QUIET when the
-// running build is unstamped (dev, no core) or the target can't be resolved (""):
-// a false "you're behind" is worse than silence.
+// repeat the warning. observe stays QUIET when the running build is unstamped
+// (dev, no core) or the target can't be resolved (""): a false "you're behind"
+// is worse than silence.
 func (u *upgradeNotice) observe(targetCore string) {
 	if u.running == "" || targetCore == "" {
 		return // unstamped self, or unresolved target: stay quiet, keep state

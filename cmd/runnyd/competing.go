@@ -11,13 +11,13 @@ import (
 	"github.com/bojanrajkovic/runny/internal/sysdaemon"
 )
 
-// The competing-registration doctor check surfaces, in one command, the one
-// cross-shape conflict the daemon-ownership model deliberately no longer tries to
-// auto-resolve: a per-user runnyd LaunchAgent registered alongside the installed
-// system LaunchDaemon. When the operator logs into a GUI, that agent loads and
-// contends for the same home — the second runnyd to start loses the single-instance
-// flock and exits, loud in a log nobody reads on a headless host. This makes that
-// latent conflict queryable via `runnyd -doctor` and `runnyctl doctor`.
+// The competing-registration doctor check surfaces, in one command, a
+// conflict that runny reports but doesn't resolve: a per-user runnyd LaunchAgent
+// registered alongside the installed system LaunchDaemon. When the operator logs
+// into a GUI, that agent loads and contends for the same home — the second
+// runnyd to start loses the single-instance flock and exits, loud in a log
+// nobody reads on a headless host. This makes that latent conflict queryable via
+// `runnyd -doctor` and `runnyctl doctor`.
 //
 // It only applies to a system-home deployment: a per-user deployment can't hide a
 // co-present system daemon, because the system home would have won client home

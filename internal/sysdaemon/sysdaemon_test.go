@@ -259,7 +259,7 @@ func TestInstallValidatesInputs(t *testing.T) {
 	badOp.cfg.Operators = []string{testOperator, "nonexistent-runny-test-user"} // the second account doesn't exist, so Lookup fails
 	badOp.cfg.RunnydPath = "/x/runnyd"
 	if err := badOp.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "nonexistent-runny-test-user") {
-		t.Errorf("Install with an unknown operator: got %v, want an error that names the account", err)
+		t.Errorf("Install with an unknown operator: got %v, want an error that includes the account name", err)
 	}
 }
 

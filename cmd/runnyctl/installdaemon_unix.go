@@ -44,8 +44,8 @@ func requireUserInstall(name string) error {
 // passed: the human who ran sudo.
 func operatorFallback() string { return os.Getenv("SUDO_USER") }
 
-// refuseMultipleOperators always returns nil here, because macOS accepts any number
-// of operators.
+// On macOS, install-daemon accepts any number of operators, so
+// refuseMultipleOperators always returns nil.
 func refuseMultipleOperators([]string) error { return nil }
 
 // refuseSystemOperator always returns nil here, because NT AUTHORITY\SYSTEM exists

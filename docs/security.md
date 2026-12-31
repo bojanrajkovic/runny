@@ -51,7 +51,7 @@ An operator is an account that can send commands to the daemon. **An operator ha
 
 To remove an operator:
 
-- **On macOS,** run `sudo runnyctl install-daemon` again, with `--operator` for each account that you want to keep. This replaces the list of operators and restarts the daemon. If you edit the folder's access list yourself, the change takes effect the next time the daemon starts.
+- **On macOS,** run `sudo runnyctl install-daemon` again, with `--operator` for each account that you want to keep. The command replaces the list of operators and restarts the daemon. If you edit the folder's access list yourself, the change takes effect the next time the daemon starts.
 - **On Windows,** installing again keeps the earlier operators. Instead, run `icacls C:\ProgramData\runny /remove:g <account>` from an elevated prompt. The daemon rejects that account's next command. If the account is already following logs or status, that stream stays open until the daemon restarts.
 
 On macOS, root and the daemon's own account, `_runny`, always have access. On Windows, elevated administrators always have access.

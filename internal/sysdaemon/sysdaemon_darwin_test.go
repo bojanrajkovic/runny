@@ -188,6 +188,6 @@ func TestInstallWithTwoOperators(t *testing.T) {
 		t.Errorf("%s must not own %s", second, config)
 	}
 	if want := "operators " + testOperator + ", " + second; !strings.Contains(logged.String(), want) {
-		t.Errorf("the summary must name every operator (%q):\n%s", want, logged.String())
+		t.Errorf("the log line must include every operator (%q):\n%s", want, logged.String())
 	}
 }

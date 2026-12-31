@@ -63,7 +63,7 @@ type Config struct {
 // a local user. It replaces each name with that user's canonical username.
 func (c *Config) validate() error {
 	if len(c.Operators) == 0 {
-		return fmt.Errorf("at least one operator account is required (it receives write access to the system home)")
+		return fmt.Errorf("at least one operator account is required (each operator receives write access to the system home)")
 	}
 	if c.RunnydPath == "" {
 		return fmt.Errorf("runnyd path is required")

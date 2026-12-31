@@ -205,8 +205,8 @@ func resolveRunnyd() (string, error) {
 
 // resolveOperators returns the accounts in the --operator flags, in order and
 // without duplicates. If there are no flags, it returns the account that ran sudo.
-// Root always has access, so resolveOperators returns an error if either source is
-// root. Install checks that each account exists.
+// Root always has access, so resolveOperators returns an error if a flag or the
+// sudo account is root. Install checks that each account exists.
 func resolveOperators(flags []string, sudoUser string) ([]string, error) {
 	if len(flags) == 0 {
 		if sudoUser == "" || sudoUser == "root" {

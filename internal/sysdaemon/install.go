@@ -217,14 +217,13 @@ func (i *Installer) ensureHome(ctx context.Context) error {
 	//
 	// The SERVICE entry is recursive because -N removed the ACL from everything in
 	// the home. On darwin, the chown above isn't recursive, and a changed parent ACL
-	// doesn't propagate to files that already exist. After a reinstall, this entry
-	// is the only thing that lets the daemon read operator-owned files (config.yaml,
-	// the App key).
+	// doesn't propagate to files that already exist. After a reinstall, only this
+	// entry lets the daemon read operator-owned files (config.yaml, the App key).
 	//
-	// The OPERATOR entries apply only to the home directory. Each one names an
-	// operator and grants the access that renaming the config requires. If
-	// descendants had copies of an entry, the copies would remain after someone
-	// removed the entry from the home directory.
+	// The OPERATOR entries apply only to the home directory. The daemon reads these
+	// entries to list the operators. Each entry also grants the access that renaming
+	// the config requires. If descendants had copies of an entry, the copies would
+	// remain after someone removed the entry from the home directory.
 	steps := [][]string{
 		{"/bin/mkdir", "-p", home.SystemHomeDir},
 		{"/usr/sbin/chown", owner, home.SystemHomeDir},

@@ -508,7 +508,7 @@ func sweepVMsDir(vmsDir string, logger *slog.Logger) error {
 var removeAll = os.RemoveAll
 
 // runReload checks the config on disk and, if it passes, starts a drain that ends
-// with a restart. The Reload RPC and SIGHUP both use it. The log and the drain
+// with a restart. The Reload RPC handler and the SIGHUP handler both call it. The log and the drain
 // reason include source, which is "rpc" or "SIGHUP".
 //
 // Serialized so concurrent callers never run overlapping preflights (each

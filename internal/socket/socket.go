@@ -592,8 +592,8 @@ func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runny
 	return &runnyv1.ResumeResponse{}, nil
 }
 
-// reloadResponse builds the proto response from a ReloadResult, stamping the
-// accepting process's boot_id.
+// reloadResponse builds the proto response from a ReloadResult and sets boot_id
+// to this process's boot ID.
 func (s *Server) reloadResponse(r ReloadResult) *runnyv1.ReloadResponse {
 	resp := &runnyv1.ReloadResponse{
 		Accepted:            r.Accepted,

@@ -343,7 +343,7 @@ The old daemon then checks the config too, so both versions have to accept it. I
 - **To use a setting that only the new version accepts,** run `brew upgrade` and `upgrade-daemon` first. Then add the setting with `runnyctl edit-config`.
 - **To drop a setting that the new version rejects,** remove it with `runnyctl edit-config` first. Then run `brew upgrade` and `upgrade-daemon`.
 
-If you add a new setting after `brew upgrade` but before `upgrade-daemon`, the old daemon can't read it. `edit-config` saves the file, then reports that the daemon rejected the reload with a `config-parse` error, and `upgrade-daemon` fails with the same error. To fix this, remove the setting with `edit-config`. The daemon accepts that change and restarts as the new version. Then add the setting again.
+If you add a new setting after `brew upgrade` but before `upgrade-daemon`, the old daemon can't read it. `edit-config` saves the file, then reports that the daemon rejected the reload with a `config-parse` error. `upgrade-daemon` fails with the same error. To fix this, remove the setting with `edit-config`. The daemon accepts that change and restarts as the new version. Then add the setting again.
 
 Until you upgrade the daemon, `runnyctl` prints a reminder whenever it connects to an older release.
 

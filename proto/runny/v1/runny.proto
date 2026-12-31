@@ -58,10 +58,10 @@ service RunnyService {
   // so the file ends up owned by the daemon at the daemon's mode no matter
   // which operator authored the edit.
   //
-  // SetConfig doesn't check the content. `runnyctl edit-config` checks it with
-  // the installed runnyd before the call. The daemon checks the file when a
-  // client calls Reload, and again before the daemon exits. SetConfig only
-  // writes the file, so call Reload to apply it.
+  // SetConfig only writes the config. `runnyctl edit-config` checks the config
+  // with the installed runnyd before the call. The daemon checks the config when
+  // a client calls Reload, and again before the daemon exits. Call Reload to
+  // apply the config.
   // Pre-feature daemons return Unimplemented.
   rpc SetConfig(SetConfigRequest) returns (SetConfigResponse);
 }

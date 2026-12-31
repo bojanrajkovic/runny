@@ -11,9 +11,8 @@ import (
 // because the next daemon process loads whatever is on disk. If the file doesn't
 // parse or fails a local startup check, exitConfigVerdict returns false and the
 // reason. The daemon then stays up instead of restarting in a loop with no
-// socket. exitConfigVerdict skips the GitHub and registry checks, because
-// otherwise a short outage at either one would stop the drained daemon from
-// restarting.
+// socket. exitConfigVerdict skips the GitHub and registry checks, so a short
+// GitHub or registry outage can't stop the drained daemon from restarting.
 func exitConfigVerdict(log *slog.Logger, configPath, prefix, acceptedSHA string) (bool, string) {
 	cfg, sha, err := home.LoadConfigSHA(configPath)
 	if err != nil {

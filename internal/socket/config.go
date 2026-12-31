@@ -46,8 +46,8 @@ func (s *Server) GetConfig(_ context.Context, _ *runnyv1.GetConfigRequest) (*run
 // owned by whichever operator edited last. Routing the write through the owner
 // is the only way ownership stays put.
 //
-// It does not validate, and does not reload. The SetConfig comment in
-// runny.proto lists the checks that run before and after it.
+// SetConfig only writes the file. The SetConfig comment in runny.proto lists
+// the checks that run before and after the write.
 func (s *Server) SetConfig(_ context.Context, req *runnyv1.SetConfigRequest) (*runnyv1.SetConfigResponse, error) {
 	if err := home.AtomicWrite(s.HomeDir.ConfigPath(), req.Content, 0o600); err != nil {
 		return nil, status.Errorf(codes.Internal, "%v", err)

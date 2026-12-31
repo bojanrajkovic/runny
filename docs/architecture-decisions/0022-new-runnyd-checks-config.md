@@ -14,14 +14,14 @@ After an upgrade puts a new `runnyd` on disk, the old one keeps running until it
 
 **A warning means that the config loads but looks wrong.** The check warns when the slots together ask for more CPU or memory than the host has, or when a time limit is very short.
 
-**After the check, `upgrade-daemon` sends the same reload as `runnyctl reload`.** The old daemon also checks the config, contacts GitHub and the registry, and rejects the reload if any check fails. An upgrade therefore needs a config that both versions accept.
+**After the check, `upgrade-daemon` sends the same reload as `runnyctl reload`.** The old daemon also checks the config, contacts GitHub and the registry, and rejects the reload if any check fails. So an upgrade needs a config that both versions accept.
 
-**The daemon never replaces itself or looks for a new version.** On macOS, an operator updates it with `runnyctl upgrade-daemon`. `runnyctl` prints a warning when it connects to an older daemon.
+**The daemon never replaces itself or looks for a new version.** On macOS, an operator upgrades it with `runnyctl upgrade-daemon`. `runnyctl` prints a warning when it connects to an older daemon.
 
 ## Rejected alternatives
 
 - **The old daemon's check alone.** It can't know what the new version accepts.
-- **A fallback to the new `runnyd`.** If the old daemon couldn't read the config, it would run the new `runnyd` to check the file. This would help only with a release that requires a setting that the previous release rejects. The old daemon would also have to find and run the new `runnyd` at the reload and again every time it tried to exit.
+- **A fallback to the new `runnyd`.** If the old daemon couldn't read the config, it would run the new `runnyd` to check the config. The fallback would help only with a release that requires a setting that the previous release rejects. The old daemon would also have to find and run the new `runnyd` at the reload and again every time it tried to exit.
 - **`runnyd -doctor`.** It also tests GitHub and the network.
 - **Copying a new binary over the running one.** The copy overwrites the file that the running process is using, which can crash it.
 - **A daemon that updates itself.** It could end up restarting in a loop.

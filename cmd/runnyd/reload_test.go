@@ -304,7 +304,7 @@ func TestExitConfigVerdict(t *testing.T) {
 			t.Errorf("logged a change for an unchanged file:\n%s", logs.String())
 		}
 	})
-	t.Run("a changed but valid config lets the daemon exit with a warning", func(t *testing.T) {
+	t.Run("a changed but valid config lets the daemon exit, and the check logs a warning", func(t *testing.T) {
 		logs.Reset()
 		if ok, d := exitConfigVerdict(log, validPath, prefix, "stalesha"); !ok {
 			t.Errorf("got ok=false detail=%q, want ok", d)

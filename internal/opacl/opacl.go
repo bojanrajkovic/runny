@@ -1,9 +1,7 @@
-// Package opacl grants, revokes, and reads the operator accounts on a runny
-// system daemon's home directory ACL — the same mechanism install-daemon
-// uses to bootstrap the first operator, now exposed as a live daemon RPC so
-// an existing operator can grant another with no root and no restart. Two
-// implementations share this surface: darwin's extended ACL (chmod +a/-a)
-// and Windows' NTFS DACL (icacls); every other platform reports
+// Package opacl builds and reads the operator entries in the access list on a
+// runny system daemon's home directory. install-daemon writes the entries. The
+// package supports macOS extended ACLs and Windows DACLs. (A DACL is the list of
+// who may access an object.) On every other platform, its functions return
 // ErrUnsupported.
 package opacl
 
@@ -36,13 +34,16 @@ const ACLInherit = "file_inherit,directory_inherit"
 // Deliberately NOT inheriting, which is a DARWIN judgement: inheritance here is
 // copy-at-create, so an inheriting entry leaves a copy on every artifact the
 // daemon writes and a copy cannot be reached from the home dir — removing this
-// entry could not remove them, and a revoked operator would keep write on
-// images/, vms/ and cycles/. Windows maintains inheritance in both directions
-// and so grants an inheriting entry there instead (opacl_windows.go). What an
-// operator needs to READ below the home is served by mode on this platform
-// (home.Dir.Ensure) and by that inherited entry on the other. The service account's own entry (internal/sysdaemon's
-// serviceACE) still inherits — it is installed once and never revoked, and the
-// daemon does need to reach what it writes.
+// entry would not remove them, and the account would keep write on images/, vms/
+// and cycles/. Windows removes inherited copies when the parent entry is
+// removed, so the installer grants an inheriting entry there (internal/sysdaemon's
+// icaclsHomeArgs).
+//
+// Operators also need to read files below the home. On macOS, the file mode allows
+// that (home.Dir.Ensure). On Windows, the inherited entry does. The service
+// account's entry (internal/sysdaemon's serviceACE) inherits on macOS too, because
+// the daemon has to reach the files below the home, and the entry stays for the
+// life of the install.
 func OperatorACE(operator string) string {
 	return "user:" + operator + " allow " +
 		"list,add_file,search,delete,add_subdirectory,delete_child," +
@@ -55,7 +56,7 @@ func OperatorACE(operator string) string {
 // appears, with an empty User). user.LookupId takes the same
 // platform-native identity string ListIDs returns — a decimal uid on
 // darwin, a SID on Windows — so the resolution loop needs no platform
-// switch. Validated against a real chmod +a grant by the aclprobe spike.
+// switch.
 func List(homeDir string) ([]Operator, error) {
 	ids, err := ListIDs(homeDir)
 	if err != nil {

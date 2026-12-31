@@ -151,7 +151,7 @@ func TestApplyConfigCreatesTheHomeWhenTheDaemonIsDown(t *testing.T) {
 // apply an edit it rejected.
 func TestApplyConfigDoesNotWriteBehindARefusingDaemon(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	c := &ctl{client: &setConfigClient{err: status.Error(codes.PermissionDenied, "revoked")}}
+	c := &ctl{client: &setConfigClient{err: status.Error(codes.PermissionDenied, "not an operator")}}
 
 	if err := c.applyConfig(t.Context(), configPath, []byte("pools: []\n")); err == nil {
 		t.Fatal("expected the refusal to propagate")

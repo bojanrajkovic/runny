@@ -119,8 +119,8 @@ func verifyPipeOwnerIsSelf(conn net.Conn) error {
 // the client's SID by impersonating this connection at the handshake, and
 // winio's default Anonymous level yields an unreadable anonymous token there
 // ("cannot open an anonymous level security token"). Identification lets the
-// server read identity and group membership but grants it no rights to act as
-// the client — the minimum the operator-revocation read requires.
+// daemon read the client's identity and group membership, but the daemon can't
+// act as the client.
 //
 // After dialing the SYSTEM pipe, the client verifies its owner is Administrators
 // or SYSTEM before handing the conn to gRPC — mutual authentication that refuses

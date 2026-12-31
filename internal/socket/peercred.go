@@ -3,6 +3,7 @@ package socket
 import (
 	"context"
 	"net"
+	"strconv"
 
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -26,7 +27,7 @@ type peerAuth struct {
 	ID *string
 	// Privileged marks the platform's always-authorized principal, read at
 	// the same handshake as ID: darwin root (uid 0), or windows SYSTEM /
-	// an elevated Administrators-group member. The revocation gate skips the
+	// an elevated Administrators-group member. The operator gate skips the
 	// ACL read for a privileged peer — it bypasses the socket/pipe's own
 	// access control by design and holds no operator ACE, so denying it would
 	// lock the platform's superuser out of its own daemon.
@@ -91,4 +92,30 @@ func peerID(ctx context.Context) (id string, privileged, ok bool) {
 		return "", false, false
 	}
 	return *auth.ID, auth.Privileged, true
+}
+
+// operatorIdentity returns the caller's identity, and its username if a lookup
+// finds one. Audit records and the log lines for operators' commands use it. An
+// empty id means that the daemon couldn't identify the caller. Root on macOS has
+// the id "0".
+func operatorIdentity(ctx context.Context) (id, username string) {
+	pid, _, ok := peerID(ctx)
+	if !ok {
+		return "", ""
+	}
+	return pid, lookupUsername(pid)
+}
+
+// splitIdentity turns an identity string into the uid and sid fields that audit
+// records and the API use. A number that fits in a uint32 becomes a uid. Any
+// other text becomes a sid, unchanged. An empty id sets neither field.
+func splitIdentity(id string) (uid *uint32, sid string) {
+	if id == "" {
+		return nil, ""
+	}
+	if n, err := strconv.ParseUint(id, 10, 32); err == nil {
+		u := uint32(n)
+		return &u, ""
+	}
+	return nil, id
 }

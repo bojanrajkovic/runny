@@ -26,10 +26,10 @@ var testOperator = func() string {
 	return "root"
 }()
 
-// The ACE strings are pinned. A change here silently re-opens a read gap (the
-// daemon can't read its own config/key) or a revoke gap: the operator entry
-// must stay free of the inherit flags the service entry carries, or every
-// artifact gets a copy of it that a revoke of the home dir can never remove.
+// The ACE strings are pinned, because a wrong one fails silently. If the service
+// entry changes, the daemon may not be able to read its own config or key. If the
+// operator entry gains the inherit flags, every new file gets its own copy, and
+// removing the home dir's entry leaves those copies in place.
 func TestACEsPinned(t *testing.T) {
 	wantOp := "user:alice allow list,add_file,search,delete,add_subdirectory,delete_child," +
 		"readattr,writeattr,readextattr,writeextattr,readsecurity,read,write,append,execute"

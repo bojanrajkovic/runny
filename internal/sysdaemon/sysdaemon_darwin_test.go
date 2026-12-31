@@ -98,8 +98,7 @@ func TestInstallPlan(t *testing.T) {
 		t.Error("missing chmod 0700 on the home")
 	}
 	// NOT recursive: the operator entry does not inherit, so stamping it down
-	// the tree would write standalone copies onto every existing artifact —
-	// copies a later revoke of the home dir could not reach.
+	// the tree would write standalone copies onto every existing artifact.
 	if !exactCall(r.calls, "/bin/chmod", "+a", opacl.OperatorACE(testOperator), home.SystemHomeDir) {
 		t.Error("missing operator ACE (home dir only)")
 	}

@@ -64,10 +64,8 @@ func competingRegistrationVerdict(systemHome, operatorResolved bool, guiTarget s
 	}
 }
 
-// operatorIDs reads the operator set. It is the same registry the per-RPC
-// revocation gate and `runnyctl operator list` read -- the home directory's ACL
-// -- and it is a seam only so tests can drive the check without one. Overridden
-// in tests; production is opacl.ListIDs.
+// operatorIDs reads the operator set from the home directory's ACL. It's a
+// variable so that tests can replace opacl.ListIDs.
 var operatorIDs = opacl.ListIDs
 
 // checkCompetingRegistration gathers the facts and returns the verdict. Darwin-only
@@ -75,8 +73,7 @@ var operatorIDs = opacl.ListIDs
 //
 // It probes EVERY operator's gui/ domain, because a stale agent lives in exactly
 // one human's domain and nothing says which. The operator set comes from the
-// home's ACL: that is what "operator" means everywhere else in this daemon, and
-// it is the only source that stays correct as grants and revokes happen.
+// home's ACL, because install-daemon adds an entry there for every operator.
 //
 // It used to key on the OWNER of config.yaml instead, which was wrong in three
 // ways at once -- it saw one account where the question is about a set, so a

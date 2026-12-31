@@ -6,10 +6,6 @@ go_library(
         "config.go",
         "listen_unix.go",
         "listen_windows.go",
-        "operator.go",
-        "operator_darwin.go",
-        "operator_other.go",
-        "operator_windows.go",
         "peercred.go",
         "peercred_darwin.go",
         "peercred_other.go",
@@ -58,8 +54,6 @@ go_test(
     srcs = [
         "config_test.go",
         "listen_windows_test.go",
-        "operator_test.go",
-        "operator_windows_test.go",
         "peercred_test.go",
         "peercred_windows_test.go",
         "registry_test.go",
@@ -86,14 +80,10 @@ go_test(
         "@org_golang_x_crypto//ssh",
     ] + select({
         "@rules_go//go/platform:darwin": [
-            "//internal/bounded",
             "//internal/opacl",
-            "@org_golang_google_grpc//metadata",
         ],
         "@rules_go//go/platform:ios": [
-            "//internal/bounded",
             "//internal/opacl",
-            "@org_golang_google_grpc//metadata",
         ],
         "@rules_go//go/platform:windows": [
             "@com_github_microsoft_go_winio//:go-winio",

@@ -105,6 +105,47 @@ func TestPeerCredsCarriesIdentityOverRealSocket(t *testing.T) {
 	}
 }
 
+func TestSplitIdentity(t *testing.T) {
+	const sid = "S-1-5-21-1111111111-2222222222-3333333333-1001"
+	uid503, uid0 := uint32(503), uint32(0)
+	cases := []struct {
+		id      string
+		wantUID *uint32
+		wantSID string
+	}{
+		{"503", &uid503, ""},
+		{"0", &uid0, ""},
+		{sid, nil, sid},
+		{"4294967296", nil, "4294967296"}, // too large for a uint32, so it becomes a sid
+		{"", nil, ""},
+	}
+	for _, c := range cases {
+		uid, gotSID := splitIdentity(c.id)
+		if gotSID != c.wantSID {
+			t.Errorf("splitIdentity(%q) sid = %q, want %q", c.id, gotSID, c.wantSID)
+		}
+		switch {
+		case (uid == nil) != (c.wantUID == nil):
+			t.Errorf("splitIdentity(%q) uid = %v, want %v", c.id, uid, c.wantUID)
+		case uid != nil && *uid != *c.wantUID:
+			t.Errorf("splitIdentity(%q) uid = %d, want %d", c.id, *uid, *c.wantUID)
+		}
+	}
+}
+
+// operatorIdentity must return an empty id for a caller that it can't identify. If
+// it returned "0", audit records would name root.
+func TestOperatorIdentityDistinguishesUnknownFromRoot(t *testing.T) {
+	stubUsername(t, "root")
+	if id, user := operatorIdentity(t.Context()); id != "" || user != "" {
+		t.Errorf("no peer cred: got id=%q user=%q, want empty/empty", id, user)
+	}
+	id, user := operatorIdentity(asOperator(t.Context(), 0))
+	if id != "0" || user != "root" {
+		t.Errorf("root peer: got id=%q user=%q, want \"0\"/root", id, user)
+	}
+}
+
 func TestPeerID(t *testing.T) {
 	id, _, ok := peerID(t.Context())
 	if ok {

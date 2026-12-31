@@ -223,7 +223,7 @@ func (i *Installer) ensureHome(ctx context.Context) error {
 	// daemon through this entry and nothing else. The OPERATOR entry is not
 	// recursive, and does not inherit: it names who an operator IS and grants
 	// the home-directory access a config rename needs. A copy of it on a
-	// descendant is one a later revoke of the home dir could never remove.
+	// descendant would stay behind if someone removed the entry from the home dir.
 	steps := [][]string{
 		{"/bin/mkdir", "-p", home.SystemHomeDir},
 		{"/usr/sbin/chown", owner, home.SystemHomeDir},

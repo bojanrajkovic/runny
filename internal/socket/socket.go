@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -150,37 +149,16 @@ type Server struct {
 	// Config carries the limits InjectDebugKey validates against (hold cap,
 	// the queue/service bounds for the synchronous wait).
 	Config *home.Config
-	// HomeDir is this daemon's resolved home (home.ResolveServer). Operator
-	// grant/revoke/list reads and writes its ACL and operator-grants.jsonl.
-	// Set by main.
+	// HomeDir is this daemon's resolved home (home.ResolveServer). On a system
+	// daemon, its access list names the operators. Set by main.
 	HomeDir home.Dir
-	// IsSystemDaemon gates operator grant/revoke: a per-user home has a
-	// single owner, not an ACL-managed set to mutate. Computed once in main
-	// (where the resolveServer ownership check already ran) rather than
-	// re-derived here by comparing HomeDir against home.SystemHomeDir — a
-	// third copy of a comparison already made twice in cmd/runnyd/main.go.
-	// Set by main.
+	// IsSystemDaemon is true for a system daemon, which accepts calls from every
+	// operator on HomeDir's access list. A per-user daemon accepts only its owner.
+	// Set by main, which already compared HomeDir with home.SystemHomeDir.
 	IsSystemDaemon bool
 	// PruneFn builds a reclaim plan for stale image bundles and runner tarballs.
 	// apply=true also deletes them. Nil = Unimplemented.
 	PruneFn func(ctx context.Context, apply bool) PrunePlan
-
-	// socketPath is the live control socket, set by Serve; GrantOperator and
-	// RevokeOperator stamp it directly (inheritance from the home dir only
-	// reaches a socket created AFTER the grant).
-	socketPath string
-
-	// gate is the per-RPC operator-revocation check, built by Serve from
-	// IsSystemDaemon/HomeDir. nil (pass-through) on a per-user daemon, which
-	// has no ACL-managed operator set to enforce against.
-	gate *operatorGate
-
-	// operatorMu serializes mutateOperator's List-then-mutate sequence:
-	// without it, two concurrent grant/revoke RPCs (gRPC dispatches unary
-	// calls on separate goroutines) can both read the same pre-mutation
-	// operator set and both pass a precondition (e.g. "not the last
-	// operator") that the other's mutation has already invalidated.
-	operatorMu sync.Mutex
 
 	// watches fans a status change out to every open WatchStatus call.
 	watches *fanoutRegistry[chan struct{}]
@@ -251,6 +229,10 @@ func recoveryStream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, 
 	return handler(srv, ss)
 }
 
+// aclOpTimeout limits how long Serve waits for chmod to add the operators to
+// the socket's access list.
+const aclOpTimeout = 10 * time.Second
+
 // Serve listens on the platform control channel (a unix socket on darwin, a
 // named pipe on windows — see the per-platform listen) until ctx ends.
 func (s *Server) Serve(ctx context.Context, socketPath string) error {
@@ -258,7 +240,6 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	if err != nil {
 		return err
 	}
-	s.socketPath = socketPath
 	// Re-derive the socket's own ACL from the operator set. The operator entry
 	// lives on the home dir and does not inherit, so this brand-new socket node
 	// carries nothing, and on darwin its 0600 mode is what a connecting operator
@@ -271,12 +252,12 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 			"socket", socketPath, "err", err)
 	}
 	scancel()
-	s.gate = newOperatorGate(s.IsSystemDaemon, s.HomeDir.String())
+	gate := newOperatorGate(s.IsSystemDaemon, s.HomeDir.String())
 	unaryChain := []grpc.UnaryServerInterceptor{recoveryUnary}
 	streamChain := []grpc.StreamServerInterceptor{recoveryStream}
-	if s.gate != nil {
-		unaryChain = append(unaryChain, s.gate.unary)
-		streamChain = append(streamChain, s.gate.stream)
+	if gate != nil {
+		unaryChain = append(unaryChain, gate.unary)
+		streamChain = append(streamChain, gate.stream)
 	}
 	g := grpc.NewServer(
 		grpc.Creds(newPeerCreds()),

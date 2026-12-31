@@ -18,8 +18,8 @@ const peerCredSupported = false
 
 // readPeer has no portable peer read here; the peer identity is always
 // unknown, and the conn passes through unchanged. The audit path records
-// "unknown" (the same fail-open the darwin cred-read miss takes); the
-// revocation gate stays unarmed (see peerCredSupported).
+// "unknown" (the same fail-open the darwin cred-read miss takes).
+// newOperatorGate returns nil on this platform (see peerCredSupported).
 func readPeer(conn net.Conn) (net.Conn, string, bool, bool) {
 	return conn, "", false, false
 }

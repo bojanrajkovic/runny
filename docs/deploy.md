@@ -230,7 +230,8 @@ To remove the agent, run `runnyctl uninstall-daemon --user`. The command ends an
 
 Run `runnyctl install-daemon` from an elevated prompt. Windows differs from macOS in these ways:
 
-- **`--operator` accepts only the account that runs the command,** so you can leave it out. Any other account fails with an access error. To add more operators later, use [`runnyctl operator grant`](security.md#who-can-control-the-daemon).
+- **`--operator` accepts only the account that runs the command,** so you can leave it out. Any other account fails with an access error. To add another operator, have that person run `install-daemon` from their own elevated prompt. Installing again restarts the daemon and ends any running job.
+- **Installing again keeps the earlier operators.** To remove one, run `icacls C:\ProgramData\runny /remove:g <account>` from an elevated prompt. For details, see [Who can control the daemon](security.md#who-can-control-the-daemon).
 - **`uninstall-daemon` removes the account too.** `NT SERVICE\runnyd` exists only as part of the service.
 - **Guests don't appear in `Get-VM` or Hyper-V Manager,** because runny doesn't use the Windows service behind those tools. To see what each guest is doing, run `runnyctl status`. To list the guests' processes, run `Get-Process vmwp`.
 

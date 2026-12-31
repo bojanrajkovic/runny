@@ -174,66 +174,6 @@ func TestRecordToProtoCarriesOperatorSID(t *testing.T) {
 	}
 }
 
-// TestSplitIdentity pins the one shared numeric-vs-SID fan-out every stamp
-// site relies on: numeric identities land in the legacy uint32 uid field
-// (darwin records unchanged), everything else — including numeric strings
-// too large for uint32, which no darwin uid is — lands in the sid field,
-// and an unknown ("") identity sets neither.
-func TestSplitIdentity(t *testing.T) {
-	const sid = "S-1-5-21-1111111111-2222222222-3333333333-1001"
-	uid503, uid0 := uint32(503), uint32(0)
-	cases := []struct {
-		id      string
-		wantUID *uint32
-		wantSID string
-	}{
-		{"503", &uid503, ""},
-		{"0", &uid0, ""},
-		{sid, nil, sid},
-		{"4294967296", nil, "4294967296"}, // too large for uint32: lossless sid-shaped fallback
-		{"", nil, ""},
-	}
-	for _, c := range cases {
-		uid, gotSID := splitIdentity(c.id)
-		if gotSID != c.wantSID {
-			t.Errorf("splitIdentity(%q) sid = %q, want %q", c.id, gotSID, c.wantSID)
-		}
-		switch {
-		case (uid == nil) != (c.wantUID == nil):
-			t.Errorf("splitIdentity(%q) uid = %v, want %v", c.id, uid, c.wantUID)
-		case uid != nil && *uid != *c.wantUID:
-			t.Errorf("splitIdentity(%q) uid = %d, want %d", c.id, *uid, *c.wantUID)
-		}
-	}
-}
-
-// TestLatestGrantMatchesAcrossShapes pins latestGrant's read contract: it
-// matches on the platform-native identity, reading whichever field a record
-// carries — old uid-shaped darwin records and sid-shaped Windows records
-// join to the same operator list without either shape shadowing the other.
-func TestLatestGrantMatchesAcrossShapes(t *testing.T) {
-	const sid = "S-1-5-21-1111111111-2222222222-3333333333-1001"
-	base := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
-	grants := []home.OperatorGrant{
-		{Action: "grant", ByUser: "brajkovic", TargetUID: 503, TargetUser: "alice", At: base},
-		{Action: "grant", ByUser: "brajkovic", TargetUID: 503, TargetUser: "alice", At: base.Add(time.Hour)},
-		{Action: "grant", ByUser: `CORP\bob`, TargetSID: sid, TargetUser: `CORP\carol`, At: base},
-		{Action: "revoke", ByUser: "brajkovic", TargetUID: 504, TargetUser: "dave", At: base},
-	}
-	if g := latestGrant(grants, "503"); g == nil || !g.At.Equal(base.Add(time.Hour)) {
-		t.Errorf("uid-shaped identity: got %+v, want the later grant record", g)
-	}
-	if g := latestGrant(grants, sid); g == nil || g.ByUser != `CORP\bob` {
-		t.Errorf("sid-shaped identity: got %+v, want CORP\\bob's grant", g)
-	}
-	if g := latestGrant(grants, "504"); g != nil {
-		t.Errorf("a revoke record must not count as a grant: got %+v", g)
-	}
-	if g := latestGrant(grants, "999"); g != nil {
-		t.Errorf("unknown identity must have no grant: got %+v", g)
-	}
-}
-
 // TestRecordToProtoCarriesEnding pins that the ending classification
 // survives the disk→wire conversion `runnyctl why` reads.
 func TestRecordToProtoCarriesEnding(t *testing.T) {
@@ -478,10 +418,7 @@ func testSlots(names ...string) []*statemachine.Slot {
 }
 
 // newTestServer builds a Server with sensible defaults; pass non-nil to
-// override a specific seam. It never sets HomeDir or socketPath (Serve is
-// the only place socketPath is assigned) — a test for the operator
-// grant/revoke/list RPCs needs both, so use newOperatorTestServer
-// (internal/socket/operator_test.go) instead.
+// override a specific seam.
 func newTestServer(slots []*statemachine.Slot, ring *logring.Ring, stores func(string) cycle.Store, doctor func(context.Context) []DoctorCheck) *Server {
 	if ring == nil {
 		ring = logring.NewRing(16)
@@ -1133,21 +1070,6 @@ func wantOperatorLine(t *testing.T, ring *logring.Ring, msg string, attrs map[st
 		}
 	}
 	return e
-}
-
-// TestOperatorIdentityDistinguishesUnknownFromRoot pins the has-bit at the
-// shared resolver: an unreadable peer cred yields an empty identity — never
-// a fabricated "0" that grant attribution would record as root — while a
-// real uid-0 peer resolves to "0" with its username.
-func TestOperatorIdentityDistinguishesUnknownFromRoot(t *testing.T) {
-	stubUsername(t, "root")
-	if id, user := operatorIdentity(t.Context()); id != "" || user != "" {
-		t.Errorf("no peer cred: got id=%q user=%q, want empty/empty", id, user)
-	}
-	id, user := operatorIdentity(asOperator(t.Context(), 0))
-	if id != "0" || user != "root" {
-		t.Errorf("root peer: got id=%q user=%q, want \"0\"/root", id, user)
-	}
 }
 
 // Recycle logs the authenticated operator and the command's own attrs, naming

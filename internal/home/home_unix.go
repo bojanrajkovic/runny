@@ -16,9 +16,9 @@ import (
 // dedicated service account, with an ACL entry granting the operator account
 // write on the DIRECTORY (to land the App key and reach the socket) and nothing
 // beneath it — config edits are RPCs, and artifacts below are readable by mode
-// (Dir.Ensure) rather than by an entry a revoke could not take back. The socket stays 0600
-// plus an operator entry the daemon stamps from the operator set when it
-// creates it; it is never world-accessible (opening it is full daemon control).
+// (Dir.Ensure). The socket's mode is always 0600, because anyone who can
+// open the socket has full control of the daemon. When the daemon creates the
+// socket, it adds an ACL entry for each operator.
 // A second entry, for the service account, does inherit — that is what lets the
 // daemon read an operator-landed 0600 config or key. No flag selects
 // it — its presence (and ownership, for the daemon) does, over the per-user

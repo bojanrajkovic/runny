@@ -33,7 +33,6 @@ type CLI struct {
 	Why             WhyCmd             `cmd:"" help:"render SLOT's recent cycle timelines"`
 	Doctor          DoctorCmd          `cmd:"" help:"run the daemon's validation checks"`
 	Prune           PruneCmd           `cmd:"" help:"show (or reclaim) stale image bundles and runner tarballs"`
-	Operator        OperatorCmd        `cmd:"" help:"grant, revoke, or list operators"`
 	EditConfig      EditConfigCmd      `cmd:"" name:"edit-config" help:"edit the resolved home's config.yaml, validate it, then reload"`
 	InstallDaemon   InstallDaemonCmd   `cmd:"" name:"install-daemon" help:"install runnyd as an unprivileged system service (LaunchDaemon on macOS, SCM service on Windows; requires root/elevation). With --user, install a macOS LaunchAgent for your account instead"`
 	UninstallDaemon UninstallDaemonCmd `cmd:"" name:"uninstall-daemon" help:"remove the system service AND its home (config, key, artifacts). With --user, remove only your LaunchAgent and keep ~/.runny"`
@@ -154,34 +153,6 @@ type PruneCmd struct {
 
 func (p *PruneCmd) Run(c *ctl, ctx context.Context) error { return c.prune(ctx, p.Apply) }
 
-// OperatorCmd is runnyctl's one command group — grant/revoke/list are one
-// cohesive noun, unlike the otherwise-flat command set.
-type OperatorCmd struct {
-	Grant  OperatorGrantCmd  `cmd:"" help:"grant USER (name or uid) operator status"`
-	Revoke OperatorRevokeCmd `cmd:"" help:"revoke USER's operator status"`
-	List   OperatorListCmd   `cmd:"" help:"list granted operators, with who granted them and when"`
-}
-
-type OperatorGrantCmd struct {
-	User string `arg:"" help:"user name or uid"`
-}
-
-func (o *OperatorGrantCmd) Run(c *ctl, ctx context.Context) error {
-	return c.operatorGrant(ctx, o.User)
-}
-
-type OperatorRevokeCmd struct {
-	User string `arg:"" help:"user name or uid"`
-}
-
-func (o *OperatorRevokeCmd) Run(c *ctl, ctx context.Context) error {
-	return c.operatorRevoke(ctx, o.User)
-}
-
-type OperatorListCmd struct{}
-
-func (OperatorListCmd) Run(c *ctl, ctx context.Context) error { return c.operatorList(ctx) }
-
 type EditConfigCmd struct{}
 
 func (EditConfigCmd) Run(c *ctl, ctx context.Context) error { return c.editConfig(ctx) }
@@ -210,9 +181,7 @@ func (u *UninstallDaemonCmd) Run() error {
 	return uninstallDaemon()
 }
 
-// ImageCmd is runnyctl's other command group (OperatorCmd above is the
-// first) — pack is the one verb today, but "build tart-format OCI images"
-// is a cohesive noun the same way operator grant/revoke/list is.
+// ImageCmd is a command group with one subcommand, pack.
 type ImageCmd struct {
 	Pack ImagePackCmd `cmd:"" help:"pack a disk image into a tart-format OCI Image Layout directory"`
 }

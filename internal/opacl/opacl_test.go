@@ -13,9 +13,8 @@ import (
 //
 // An entry that inherits is a copy of itself on every artifact the daemon ever
 // writes, and a copy is not reachable from the home dir: removing the home's
-// entry cannot remove them, so a revoke leaves the account's access to images/,
-// vms/ and cycles/ intact. Everything an operator reads out of those goes
-// through an RPC, so the copies buy nothing and cost the revoke its meaning.
+// entry leaves the account's access to images/, vms/ and cycles/ intact.
+// Operators read those files through RPCs, so they don't need the copies.
 func TestOperatorACEDoesNotInherit(t *testing.T) {
 	ace := OperatorACE("alice")
 	for _, flag := range []string{"file_inherit", "directory_inherit"} {

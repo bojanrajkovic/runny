@@ -47,15 +47,14 @@ An attacker who can already intercept traffic during the first connection can st
 An operator is an account that can send commands to the daemon. **An operator has full control of runny.** They can change the config, turn off SSH hardening, and open a shell in any guest.
 
 - **For a per-user agent,** the only operator is the person who runs it.
-- **For a system daemon or Windows service,** the first operator is the person who installed it. Operators can add, list, and remove other operators:
+- **For a system daemon or Windows service,** `install-daemon` makes the person who runs it an operator. On macOS, you can name another account with `--operator <user>`.
 
-```sh
-runnyctl operator grant <user>
-runnyctl operator list
-runnyctl operator revoke <user>
-```
+To remove an operator:
 
-When you revoke an operator, the daemon rejects their next command and closes any logs or status that they're following. `revoke` returns an error if you name the last operator. Use `revoke` to remove someone, because reinstalling the daemon resets the list only on macOS. You can't revoke root on macOS, or an elevated administrator on Windows.
+- **On macOS,** run `sudo runnyctl install-daemon` again. It clears the list of operators, and then adds only the new one.
+- **On Windows,** installing again keeps the earlier operators. Instead, run `icacls C:\ProgramData\runny /remove:g <account>` from an elevated prompt. The daemon rejects that account's next command. If the account is already following logs or status, that stream stays open until the daemon restarts.
+
+You can't lock out root on macOS, or an elevated administrator on Windows.
 
 The daemon asks the operating system who is calling, so a client can't fake its identity. [ADR-0025](architecture-decisions/0025-per-rpc-operator-revocation.md) and [ADR-0027](architecture-decisions/0027-windows-operator-identity.md) explain the checks on each platform.
 
@@ -68,7 +67,6 @@ Anyone who can change `config.yaml` has full control of the daemon. They can set
 ### Records of what operators do
 
 - **Commands:** the daemon's log records who ran `pause`, `resume`, `recycle`, or `reload`.
-- **Access changes:** `operator-grants.jsonl` in the runny folder records who added or removed an operator.
 - **Debug sessions:** `runnyctl why` shows each key's fingerprint, the operator who added it, and what the slot was doing at the time. runny also saves a log of the SSH session.
 
 **These records don't protect against a dishonest operator,** who can change the files or turn off the session log from inside the guest. To enforce recording, build an image where `sshd` starts the recorder and operators log in to an account without `sudo`.

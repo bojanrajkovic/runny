@@ -48,9 +48,9 @@ const clientAccessMask = 0x12019B
 // passed against it. The owner check cannot see instances; only the DACL can
 // stop them existing.
 //
-// AU, not Everyone (WD): an unauthenticated logon has no business reaching the
-// per-RPC operator-revocation gate, which remains the real authorization tier —
-// this DACL is a coarse connect filter, not the whole story.
+// AU, not Everyone (WD), so that unauthenticated logons can't connect. The DACL
+// only limits who can connect. operatorGate checks whether each caller is an
+// operator.
 const systemPipeSDDLFormat = "O:BAD:(A;;FA;;;%s)(A;;0x%x;;;AU)"
 
 // pipeBufferBytes sizes the pipe's kernel input/output buffers. A zero-buffer

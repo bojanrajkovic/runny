@@ -963,8 +963,8 @@ func TestRenderStatusDebugAndArmed(t *testing.T) {
 	if !strings.Contains(out, "debug hold armed (enters DEBUG at job end)") {
 		t.Errorf("armed JOB slot did not render the armed note:\n%s", out)
 	}
-	if !strings.Contains(out, "debug hold armed, but the slot is paused") {
-		t.Errorf("paused armed JOB slot did not say that the pause cancels the hold:\n%s", out)
+	if !strings.Contains(out, "debug hold armed, but the pause cancels it at job end") {
+		t.Errorf("paused armed JOB slot did not render the note about the pause:\n%s", out)
 	}
 }
 

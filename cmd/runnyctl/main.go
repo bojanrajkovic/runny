@@ -300,7 +300,7 @@ func (c *ctl) renderStatus(resp *runnyv1.GetStatusResponse) {
 			note = "debug hold armed (enters DEBUG at job end)"
 			// A slot that's still paused when its job ends cancels the hold.
 			if s.GetPaused() {
-				note = "debug hold armed, but the slot is paused (resume before the job ends to keep the hold)"
+				note = "debug hold armed, but the pause cancels it at job end (resume first to keep the hold)"
 			}
 		}
 		// In BACKOFF the useful number is when the slot retries, not how long

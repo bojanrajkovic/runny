@@ -181,11 +181,11 @@ func (d *drainer) Exited() bool {
 }
 
 // observe is every slot's OnChange hook. It runs on the goroutine that changed
-// the status and must not block: command sends are non-blocking and the exit
-// gate's file I/O is handed to a separate goroutine. recheck calls SetPaused,
-// and SetPaused calls observe if the pause flag changes. To avoid a deadlock,
-// observe must release d.mu before it calls recheck, and recheck must release
-// d.mu before it calls SetPaused.
+// the status, so it must not block. Command sends are non-blocking, and recheck
+// starts the exit gate's file I/O on a separate goroutine. recheck calls
+// SetPaused, and SetPaused calls observe if the pause flag changes. To avoid a
+// deadlock, observe must release d.mu before it calls recheck, and recheck must
+// release d.mu before it calls SetPaused.
 func (d *drainer) observe(st statemachine.Status) {
 	if !st.Wedged {
 		d.mu.Lock()

@@ -262,10 +262,10 @@ message GetStatusResponse {
   reserved 9;
   reserved "drain_seq";
   // True while the daemon can't restart because the new process would reject the
-  // config file. By then, every slot is paused or wedged. The daemon waits until
+  // config file. Every slot is already paused or wedged. The daemon waits until
   // someone fixes the file, so a client should tell the operator to fix it.
-  // `draining` includes the details. Clients must read this flag instead of
-  // parsing `draining`.
+  // `draining` includes the reason as text. Clients must read this flag instead
+  // of parsing `draining`.
   bool exit_held = 10;
   // The daemon's live Local Network (TCC) grant classification (see
   // LocalNetworkGrant). Sampled off the status hot path and cached, so it is at

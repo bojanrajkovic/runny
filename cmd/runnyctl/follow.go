@@ -114,12 +114,12 @@ func (c *ctl) awaitRestart(ctx context.Context, accepted *runnyv1.ReloadResponse
 			fmt.Fprintln(c.err, line)
 		}
 	}
-	saySilent := sync.OnceFunc(func() { say("the daemon stopped answering; waiting for the new one…") })
+	saySilent := sync.OnceFunc(func() { say("the daemon stopped answering; waiting for the new daemon…") })
 	sayHeld := sync.OnceFunc(func() {
 		say("the daemon can't restart because the config file is no longer valid. Fix the file with `runnyctl edit-config`, and the daemon will restart.")
 	})
 
-	say("the daemon accepted the reload and will restart when running jobs finish. If you press Ctrl-C, the reload still finishes.")
+	say("the daemon accepted the reload and will restart when the running jobs finish. Press Ctrl-C to stop waiting; the reload still finishes.")
 	tick := time.NewTicker(restartPollInterval)
 	defer tick.Stop()
 	var silentSince time.Time // zero while a daemon answers
@@ -204,7 +204,7 @@ func (c *ctl) emitReloadWait(accepted *runnyv1.ReloadResponse, respawn *runnyv1.
 // waiting.
 func (c *ctl) cancelled(ctx context.Context) error {
 	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-		return errors.New("stopped waiting because the wait reached the --timeout limit; the reload continues on the daemon. Check it with `runnyctl status`")
+		return errors.New("stopped waiting at the --timeout limit; the reload continues on the daemon. Check it with `runnyctl status`")
 	}
 	fmt.Fprintln(c.err, "\nstopped waiting; the reload continues on the daemon. Check it with `runnyctl status`")
 	return nil

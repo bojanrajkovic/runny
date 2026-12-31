@@ -28,11 +28,10 @@ if (-not $svc) {
 }
 
 # Ask the NEW binary whether it accepts the config that is already in place,
-# while the operator is still watching this upgrade. On darwin the equivalent
-# question is asked before the handover (upgrade-daemon's exit gate consults the
-# respawn target's -test-config); Windows cannot ask before the swap, because the
-# new binary does not exist until Chocolatey has written it -- so this is the
-# only moment the question can be put, and it is the same question.
+# while the operator is still watching this upgrade. On macOS,
+# `runnyctl upgrade-daemon` runs this check before it reloads the old daemon. This
+# script has to run the check after the upgrade, because Chocolatey installs the
+# new binary by replacing the old one.
 #
 # -test-config is side-effect-free and runs LOCAL checks only: no home, no lock,
 # no network. So it cannot fail spuriously on a GitHub or registry blip, and a

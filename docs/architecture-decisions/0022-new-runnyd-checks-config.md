@@ -8,27 +8,27 @@ After an upgrade puts a new `runnyd` on disk, the old one keeps running until it
 
 ## Decision
 
-**The new `runnyd` checks the config with `-test-config`.** `runnyctl upgrade-daemon` runs this check before it restarts the daemon. The result is `ok`, `warn`, or `error`, in a JSON format that has to stay stable because `runnyctl` and `runnyd` can be different versions.
+**`runnyctl upgrade-daemon` runs the new `runnyd` with `-test-config` before it sends the reload.** The check returns `ok`, `warn`, or `error`. An error always stops the upgrade. A warning stops it unless the operator adds `--force`. The output is JSON, and its format has to stay stable because `runnyctl` and `runnyd` can be different versions.
 
-**The check uses only local information.** It works while GitHub or the registry is down. The reload that follows still contacts both, and the old daemon rejects the reload if either check fails. The check does read the App's private key, because the daemon can't start without it.
+**The check uses only local information.** That includes the App's private key, because the daemon can't start without the key. The check works while GitHub or the registry is down.
 
 **A warning means that the config loads but looks wrong.** The check warns when the slots together ask for more CPU or memory than the host has, or when a time limit is very short.
 
-**On macOS, an operator updates the daemon with `runnyctl upgrade-daemon`.** The daemon never replaces itself. When a newer version is installed, the daemon logs a message, and `runnyctl` prints a warning.
+**After the check, `upgrade-daemon` sends the same reload as `runnyctl reload`.** The old daemon also checks the config, contacts GitHub and the registry, and rejects the reload if any check fails. An upgrade therefore needs a config that both versions accept.
 
-**The upgrade uses its own API call, `UpgradeReload`.** Suppose that the config uses a setting that only the new version knows. The old daemon can't read that file, so a normal reload would reject it. With `UpgradeReload`, if the old daemon can't read the file, it runs the new `runnyd`'s check instead. It checks again before it exits. Both times it runs the `runnyd` that launchd will start next, so the upgrade fails if the new version isn't installed yet.
+**The daemon never replaces itself or looks for a new version.** On macOS, an operator updates it with `runnyctl upgrade-daemon`. `runnyctl` prints a warning when it connects to an older daemon.
 
 ## Rejected alternatives
 
 - **The old daemon's check alone.** It can't know what the new version accepts.
+- **A fallback to the new `runnyd`.** If the old daemon couldn't read the config, it would run the new `runnyd` to check the file. This would help only with a release that requires a setting that the previous release rejects. The old daemon would also have to find and run the new `runnyd` at the reload and again every time it tried to exit.
 - **`runnyd -doctor`.** It also tests GitHub and the network.
-- **A flag on the normal reload.** Any caller could set it and skip the old daemon's check by accident.
 - **Copying a new binary over the running one.** The copy overwrites the file that the running process is using, which can crash it.
 - **A daemon that updates itself.** It could end up restarting in a loop.
 
 ## Consequences
 
 - `-test-config` and the daemon's own check before it exits must share their code. Otherwise, one could accept a config that the other rejects.
-- If only the new version can read the config, the upgrade skips the GitHub and registry checks. A problem with either then shows up after the restart.
-- The old daemon reads the path of the new `runnyd` from the old daemon's launchd plist. If that file doesn't exist, for example because someone started the daemon by hand, `UpgradeReload` works like a normal reload, and the daemon doesn't log that a newer version is installed.
-- `UpgradeReload` works only on macOS. On Windows, the daemon rejects it ([ADR-0010](0010-release-engineering.md#upgrades-on-windows)).
+- To use a setting that only the new version accepts, upgrade first, then edit the config.
+- To drop a setting that the new version rejects, remove it first, then upgrade.
+- On Windows, the package manager upgrades the service, and `upgrade-daemon` returns an error ([ADR-0010](0010-release-engineering.md#upgrades-on-windows)).

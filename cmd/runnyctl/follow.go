@@ -43,20 +43,9 @@ func reconnectEverySecond() grpc.DialOption {
 	return grpc.WithConnectParams(grpc.ConnectParams{Backoff: b, MinConnectTimeout: 20 * time.Second})
 }
 
-// reloadMethod is a gRPC client call matching both Reload and UpgradeReload:
-// both use ReloadRequest / ReloadResponse, so the method is interchangeable.
-type reloadMethod func(context.Context, *runnyv1.ReloadRequest) (*runnyv1.ReloadResponse, error)
-
-// plainReload adapts the daemon's plain Reload RPC to reloadMethod, for the two
-// --wait callers (ReloadCmd, edit-config) that don't need UpgradeReload's
-// config-parse-deferral semantics.
-func (c *ctl) plainReload(ctx context.Context, req *runnyv1.ReloadRequest) (*runnyv1.ReloadResponse, error) {
-	return c.client.Reload(ctx, req)
-}
-
-// reloadWait runs the reload (via method), then waits for a new daemon process
-// to load the config that the reload checked.
-func (c *ctl) reloadWait(ctx context.Context, reason string, method reloadMethod, opts waitOpts) error {
+// reloadWait reloads the daemon, then waits for a new daemon process to load the
+// config that the reload checked.
+func (c *ctl) reloadWait(ctx context.Context, reason string, opts waitOpts) error {
 	if opts.overallTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, opts.overallTimeout)
@@ -67,7 +56,7 @@ func (c *ctl) reloadWait(ctx context.Context, reason string, method reloadMethod
 
 	fmt.Fprintln(c.err, "validating config against startup checks (network checks may take up to a minute)…")
 	rctx, rcancel := context.WithTimeout(ctx, reloadTimeout)
-	resp, err := method(rctx, &runnyv1.ReloadRequest{Reason: reason})
+	resp, err := c.client.Reload(rctx, &runnyv1.ReloadRequest{Reason: reason})
 	rcancel()
 	if err != nil {
 		if errors.Is(context.Cause(rctx), context.DeadlineExceeded) && ctx.Err() == nil {

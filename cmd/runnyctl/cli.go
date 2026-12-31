@@ -121,7 +121,7 @@ type ReloadCmd struct {
 
 func (r *ReloadCmd) Run(c *ctl, ctx context.Context) error {
 	if r.Wait {
-		return c.reloadWait(ctx, r.Reason, c.plainReload, waitOpts{respawnTimeout: r.RespawnTimeout, overallTimeout: r.Timeout})
+		return c.reloadWait(ctx, r.Reason, waitOpts{respawnTimeout: r.RespawnTimeout, overallTimeout: r.Timeout})
 	}
 	return c.reload(ctx, r.Reason)
 }

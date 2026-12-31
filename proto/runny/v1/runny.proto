@@ -33,13 +33,6 @@ service RunnyService {
   // even while a drain is already in progress: the imminent respawn loads
   // the on-disk file regardless, so the verdict matters most then.
   rpc Reload(ReloadRequest) returns (ReloadResponse);
-  // Like Reload, but may defer a config-parse failure to the respawn
-  // target's -test-config when the running binary's own parser rejects a
-  // forward-only config edit (a new or renamed key the new runnyd accepts
-  // but the old strict parser does not). Used exclusively by
-  // `runnyctl upgrade-daemon`; a plain Reload cannot defer — the verb is
-  // the access boundary. Pre-feature daemons return Unimplemented.
-  rpc UpgradeReload(ReloadRequest) returns (ReloadResponse);
   // Inject an operator public key into a slot's live guest. In LISTENING:
   // freeze the slot in DEBUG (runner verifiably killed, no jobs, no
   // max-idle). In JOB: install the key immediately (the job is untouched)
@@ -65,14 +58,10 @@ service RunnyService {
   // so the file ends up owned by the daemon at the daemon's mode no matter
   // which operator authored the edit.
   //
-  // It deliberately does NOT validate. The running binary's parser is the
-  // wrong authority: `upgrade-daemon` exists to move a config forward past
-  // what the running binary accepts, which is why UpgradeReload can defer a
-  // parse failure to the respawn target. A parser gate here would re-break
-  // that. Validation stays where it already is — client-side against the
-  // binary being upgraded TO, and daemon-side in Reload's exit gate, which
-  // holds the exit rather than respawning onto a config that will not load.
-  // Writing does not reload; call Reload after.
+  // SetConfig doesn't check the content. `runnyctl edit-config` checks it with
+  // the installed runnyd before the call. The daemon checks the file when a
+  // client calls Reload, and again before the daemon exits. SetConfig only
+  // writes the file, so call Reload to apply it.
   // Pre-feature daemons return Unimplemented.
   rpc SetConfig(SetConfigRequest) returns (SetConfigResponse);
 }

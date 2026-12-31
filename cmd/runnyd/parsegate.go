@@ -1,115 +1,21 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/bojanrajkovic/runny/internal/home"
-	"github.com/bojanrajkovic/runny/internal/respawn"
-	"github.com/bojanrajkovic/runny/internal/socket"
-	"github.com/bojanrajkovic/runny/internal/testconfig"
 )
 
-// testConfigTimeout bounds the `<target> -test-config <config>` exec. The new
-// binary is side-effect-free here (no home, no lock, no network), so 10 s is
-// generous headroom, not a tight race — matching respawn's versionTimeout.
-const testConfigTimeout = 10 * time.Second
-
-// configTester is a seam for the `-test-config` exec so tests can fake the
-// result without a real binary. The production implementation is execConfigTest.
-type configTester func(ctx context.Context, targetPath, configPath string) bool
-
-// execConfigTest is the production configTester: a deadline-bounded
-// `<targetPath> -test-config <configPath>`, delegating the exec-and-parse to
-// testconfig.RunTestConfig (shared with runnyctl's upgrade gate). Treats both
-// "ok" and "warn" as acceptable — the operator already consented to warn-tier
-// configs via `upgrade-daemon --force` (the gate that ran before we arrived
-// here).
-func execConfigTest(ctx context.Context, targetPath, configPath string) bool {
-	cctx, cancel := context.WithTimeout(ctx, testConfigTimeout)
-	defer cancel()
-	v, err := testconfig.RunTestConfig(cctx, targetPath, configPath)
-	if err != nil {
-		return false
-	}
-	return v.Status == home.VerdictOK || v.Status == home.VerdictWarn
-}
-
-// parseableByRespawnTarget returns true when the binary launchd would respawn
-// the daemon as (read from plistPath, symlinks re-resolved NOW) accepts
-// configPath via -test-config. It returns false when it can't resolve the
-// respawn target, for example because the plist or a symlink is missing. The
-// caller then rejects the reload or keeps the drained daemon running.
-func parseableByRespawnTarget(ctx context.Context, plistPath, configPath string, test configTester) bool {
-	path, ok := respawn.TargetPath(plistPath)
-	if !ok {
-		return false
-	}
-	return test(ctx, path, configPath)
-}
-
-// parseDeferralCheck applies the RPC-gated respawn-target fallback to a lone
-// config-parse failure. When deferred and the respawn target accepts the config
-// (a forward-only edit the old parser rejects but the new one understands), the
-// failed list is cleared. When deferred but the target also refuses — the
-// stale-symlink guard: the target IS the old binary, which rejects for the same
-// reason — a synthetic respawn-target-config failure is returned so the operator
-// has an actionable error. When not deferred or the failure is not a lone
-// config-parse, failed is returned unchanged.
-//
-// ponytail: the respawn target's -test-config gates the LOCAL startup-blockers
-// (localConfigChecks: key parse, guest-cap, namespace, image-ref) but NOT the
-// network ones startup also hard-fails on (runner-perm, image-resolve,
-// disk-headroom). That is deliberate and not a gap to close here: gating a
-// forward-only migration on live GitHub/registry/disk health would let a
-// transient blip refuse the very upgrade meant to fix things, and those failures
-// are not silent — the slot FSM meets them loudly at MINT_JIT / ENSURE_IMAGE
-// (backoff, why-visibility, cycle records), so a daemon with dead creds is no more
-// "alive" refused than respawned. The network checks are point-in-time anyway
-// (valid at gate-time, dead at runtime), so the FSM, not the gate, is the real net.
-func parseDeferralCheck(ctx context.Context, configPath, plistPath string, failed []socket.DoctorCheck, deferred bool, test configTester) []socket.DoctorCheck {
-	if !deferred || len(failed) != 1 || failed[0].Name != "config-parse" {
-		return failed
-	}
-	if parseableByRespawnTarget(ctx, plistPath, configPath, test) {
-		return nil // respawn target accepts: proceed to drain
-	}
-	return []socket.DoctorCheck{{
-		Name: "respawn-target-config", OK: false,
-		Detail: "config not accepted by the running binary or the respawn target; " +
-			"verify the upgraded binary is staged and the opt-symlink resolves to it",
-	}}
-}
-
-// exitConfigVerdict is the exit gate: before the drained daemon hands off to
-// launchd, prove the on-disk config the respawn will load is one the RESPAWN
-// TARGET accepts. Returns (ok, holdDetail); ok=false HOLDS the drained daemon
-// rather than crash-loop a socketless respawn.
-//
-// The authority is whichever binary will actually respawn:
-//   - Normal drain (not deferred): the respawn is THIS binary, so run its local
-//     startup-blocking checks directly (localConfigChecks) — no network at the
-//     exit seam, where a refusal would have no good answer.
-//   - UpgradeReload drain (deferred): the respawn is a NEWER binary, so its
-//     -test-config is authoritative, not this binary's parse or local checks. It
-//     is consulted on EVERY exit attempt, never short-circuited on acceptedSHA:
-//     a plain Reload joining the drain advances acceptedSHA to bytes validated
-//     only against the OLD binary (UpdateAcceptedSHA), so a SHA match is not
-//     proof the target vetted them — and an edit the old binary parses but the
-//     new one rejects would otherwise slip through and crash-loop the respawn.
-func exitConfigVerdict(ctx context.Context, log *slog.Logger, configPath, prefix, acceptedSHA string, deferred bool, plistPath string, test configTester) (bool, string) {
+// exitConfigVerdict checks the config file before the drained daemon exits,
+// because the next daemon process loads whatever is on disk. If the file doesn't
+// parse or fails a local startup check, exitConfigVerdict returns false and the
+// reason. The daemon then stays up instead of restarting in a loop with no
+// socket. exitConfigVerdict skips the GitHub and registry checks, because
+// otherwise a short outage at either one would stop the drained daemon from
+// restarting.
+func exitConfigVerdict(log *slog.Logger, configPath, prefix, acceptedSHA string) (bool, string) {
 	cfg, sha, err := home.LoadConfigSHA(configPath)
-	if deferred {
-		if parseableByRespawnTarget(ctx, plistPath, configPath, test) {
-			return true, ""
-		}
-		if err != nil {
-			return false, fmt.Sprintf("config.yaml not accepted by the running binary or the respawn target: %v", err)
-		}
-		return false, "config.yaml not accepted by the respawn target"
-	}
 	if err != nil {
 		return false, fmt.Sprintf("config.yaml no longer parses; the respawn would refuse it: %v", err)
 	}

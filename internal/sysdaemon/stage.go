@@ -155,10 +155,8 @@ func hashedBasename(base, src string) string {
 	return fmt.Sprintf("%s-%x%s", stem, sum[:4], ext)
 }
 
-// stageTestConfigTimeout bounds the staged `-test-config` exec, mirroring
-// cmd/runnyd/parsegate.go's testConfigTimeout: side-effect-free on the target
-// binary's end (no home, no lock, no network), so 10s is generous headroom —
-// not a tight race, but no install step may block forever either.
+// stageTestConfigTimeout limits how long an install waits for `-test-config`. The
+// check reads only local files, so 10 seconds is far more than it needs.
 const stageTestConfigTimeout = 10 * time.Second
 
 // stager runs the stage flow shared by every platform installer: copy each

@@ -338,7 +338,12 @@ The command works without `sudo` if your account can read the GitHub App private
 
 `upgrade-daemon` first asks the new `runnyd` to check your config. A warning stops the upgrade unless you add `--force`. An error always stops it. Without this check, a new version that rejects the config would exit and restart in a loop.
 
-If the new version needs a setting that the old version doesn't recognize, run `brew upgrade` first. Then add the setting with `runnyctl edit-config`, and run `upgrade-daemon` last. `edit-config` saves the file, then reports that the reload failed, because the old daemon can't read the setting. You can ignore that error, because `upgrade-daemon` has the new `runnyd` check the file instead. If the upgrade fails, check that Homebrew's `runnyd` link points to the new version.
+The old daemon then checks the config too, so both versions have to accept it. If a release changes which settings runny accepts, the order of the steps depends on the change:
+
+- **To use a setting that only the new version accepts,** run `brew upgrade` and `upgrade-daemon` first. Then add the setting with `runnyctl edit-config`.
+- **To drop a setting that the new version rejects,** remove it with `runnyctl edit-config` first. Then run `brew upgrade` and `upgrade-daemon`.
+
+If you add a new setting after `brew upgrade` but before `upgrade-daemon`, the old daemon can't read it. `edit-config` saves the file, then reports that the daemon rejected the reload with a `config-parse` error, and `upgrade-daemon` fails with the same error. To fix this, remove the setting with `edit-config`. The daemon accepts that change and restarts as the new version. Then add the setting again.
 
 Until you upgrade the daemon, `runnyctl` prints a reminder whenever it connects to an older release.
 

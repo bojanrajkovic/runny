@@ -1,9 +1,7 @@
-// Package versioncore is the one definition of "what x.y.z am I, and is it
-// behind?" shared by every surface that compares runny versions: runnyctl's
-// skew warning, the daemon's "a newer runnyd is available" log line, and the
-// cold-restart path. Defining it once means the CLI and the daemon can never
-// disagree on what "behind" means — a one-sided tweak to the regex or the
-// ordering would otherwise let one warn while the other stays silent.
+// Package versioncore parses and compares x.y.z versions. runnyctl uses it to
+// warn when the daemon's version differs from its own, and the daemon uses it to
+// choose which runner tarballs to prune. WireProtocolVersion is the version of the
+// API between runnyctl and the daemon.
 package versioncore
 
 import (

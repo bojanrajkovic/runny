@@ -48,29 +48,35 @@ const (
 	idRangeHi = 400
 )
 
-// Config is what varies per install: the ACL grantee and the binary path.
+// Config is what varies per install: the operators and the binary path.
 // Everything else (Label, ServiceUser, ServiceGroup, the system home) is fixed
 // and lives in package consts, used directly rather than threaded through here.
 type Config struct {
-	Operator   string // the human operator account the home directory's ACL grants
+	// Operators are the accounts that the home directory's ACL grants access to. On
+	// macOS, the first operator owns the staged config and key. On Windows, runnyctl
+	// accepts only one operator.
+	Operators  []string
 	RunnydPath string // absolute path the plist execs
 }
 
-// validate checks Operator/RunnydPath are set and Operator resolves to a
-// local user, canonicalizing it to that user's username — shared by every
-// platform's Install so the rule and its wording can't drift between them.
+// validate checks that Operators and RunnydPath are set and that every operator is
+// a local user. It replaces each name with that user's canonical username.
 func (c *Config) validate() error {
-	if c.Operator == "" {
-		return fmt.Errorf("operator account is required (it receives write access to the system home)")
+	if len(c.Operators) == 0 {
+		return fmt.Errorf("at least one operator account is required (each operator receives write access to the system home)")
 	}
 	if c.RunnydPath == "" {
 		return fmt.Errorf("runnyd path is required")
 	}
-	u, err := user.Lookup(c.Operator)
-	if err != nil {
-		return fmt.Errorf("operator account %q does not resolve to a local user: %w", c.Operator, err)
+	names := make([]string, len(c.Operators))
+	for i, op := range c.Operators {
+		u, err := user.Lookup(op)
+		if err != nil {
+			return fmt.Errorf("operator account %q does not resolve to a local user: %w", op, err)
+		}
+		names[i] = u.Username
 	}
-	c.Operator = u.Username
+	c.Operators = names
 	return nil
 }
 

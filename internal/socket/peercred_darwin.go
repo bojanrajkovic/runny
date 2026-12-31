@@ -9,10 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peerCredSupported gates newOperatorGate: only a platform with a real
-// kernel-authenticated peer-identity read can enforce the operator-
-// revocation gate's fail-closed contract without locking every RPC out
-// permanently. See peercred_other.go for the non-darwin story.
+// peerCredSupported tells newOperatorGate whether the daemon can read the caller's
+// identity from the kernel on this platform. Without that, the gate would reject
+// every RPC. See peercred_other.go for the other platforms.
 const peerCredSupported = true
 
 // readPeer reads the connecting peer's kernel-authenticated uid via

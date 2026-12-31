@@ -384,9 +384,6 @@ func run(parent context.Context) error {
 	// Publish the hash of the file THIS process loaded, so a reload follower
 	// can prove the respawn came up on the config its preflight vetted.
 	srv.ConfigSHA256 = startupSHA
-	// Operator grant/revoke/list reads and writes this home's ACL and
-	// operator-grants.jsonl; grant/revoke additionally gate on
-	// IsSystemDaemon (a per-user home has a single owner).
 	srv.HomeDir = dir
 	srv.IsSystemDaemon = isSystemDaemon
 

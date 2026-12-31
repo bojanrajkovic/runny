@@ -13,11 +13,9 @@ package opacl
 // read_acl_allow_uids reads ALLOW ACEs whose principal resolves to a uid AND
 // whose permission set carries write. write is the operator-defining bit,
 // not an arbitrary filter: it is what lets a principal connect() to the
-// inherited socket (the aclprobe spike's claim C2). Without this check, the
+// socket. Without this check, the
 // _runny service account's read-only ACE (sysdaemon's serviceACE, granted so
-// the daemon can read operator-landed files) is indistinguishable from a
-// real operator grant here, which would silently defeat the last-operator
-// revoke guard on every real install.
+// the daemon can read operator-landed files) would count as an operator.
 // Returns the count written to out (<=max), or -1 if the path carries no ACL.
 static int read_acl_allow_uids(const char *path, uint32_t *out, int max) {
     errno = 0;
@@ -69,23 +67,18 @@ import (
 	"github.com/bojanrajkovic/runny/internal/bounded"
 )
 
-// maxACLOperators bounds the ALLOW-user entries List/ListIDs reads back
-// from one ACL: a bounded stack buffer, not a per-daemon operator-count
-// limit anyone is expected to approach. Entries beyond this are silently
-// dropped (read_acl_allow_uids has no overflow signal), which used to only
-// affect List's display output but now also feeds ListIDs's per-RPC
-// authorization check (internal/socket/revocation.go) — sized generously
-// (healthy magnitude × a wide margin, not the sum of any real deployment's
-// expected grant count) as a stopgap against that; a real fix would make
-// truncation an explicit, loud error instead of a silent undercount.
+// maxACLOperators limits how many entries ListIDs reads from one ACL.
+// read_acl_allow_uids drops entries beyond this limit without an error, and those
+// operators couldn't connect to the socket. The limit is far above any expected
+// number of operators. A complete fix would return an error when the list is
+// truncated.
 const maxACLOperators = 1024
 
 // ListIDs reads homeDir's ACL for ALLOW-user-with-write entries and returns
 // the raw uids as decimal strings (os/user.User.Uid's platform-native
 // convention), skipping the per-entry user.LookupId resolution List does —
 // that resolution is display-only and the sole NSS-backed (potentially
-// slow) part of List. The per-RPC revocation gate calls this on every
-// RPC-start, so it must never pay directory-service latency.
+// slow) part of List.
 func ListIDs(homeDir string) ([]string, error) {
 	cpath := C.CString(homeDir)
 	defer C.free(unsafe.Pointer(cpath))
@@ -101,33 +94,17 @@ func ListIDs(homeDir string) ([]string, error) {
 	return ids, nil
 }
 
-// Grant adds the operator ACE for username to homeDir and to sock, the live
-// socket. Two targets, not because the ACE propagates — it does not inherit,
-// so it reaches nothing beneath the home — but because the socket is a
-// separate object the operator must be able to connect() to, and the daemon
-// re-derives its ACL from the operator set on every start (StampSocket). A
-// grant against a running daemon has to reach the socket that already exists.
-func Grant(ctx bounded.Context, homeDir, sock, username string) error {
-	return chmodBoth(ctx, "+a", homeDir, sock, username)
-}
-
-// Revoke removes username's operator ACE from homeDir and sock.
-func Revoke(ctx bounded.Context, homeDir, sock, username string) error {
-	return chmodBoth(ctx, "-a", homeDir, sock, username)
-}
-
 // StampSocket gives every current operator write on sock. A freshly created
 // socket carries no operator entry of its own: the operator entry lives on the
 // home dir and does not inherit, and the socket is 0600 owned by the daemon
 // (internal/socket's listen). The daemon re-creates the socket on every start,
 // so without this a restart would lock every operator out of their own daemon.
 //
-// Windows needs no equivalent: its pipe has no filesystem node, and its
-// security descriptor is a coarse connect filter (the daemon's own SID plus a
-// restricted mask for Authenticated Users) rather than anything derived from
-// the operator set -- there, the per-RPC gate is the authorization tier. The
-// operator set is read from the home dir, which stays the single authority for
-// who an operator is.
+// Windows needs no equivalent: its pipe has no filesystem node, and its security
+// descriptor names only the daemon's own SID and Authenticated Users. On Windows,
+// operatorGate (internal/socket) checks the caller on every call. StampSocket
+// reads the operator set from the home dir's ACL, the only place that lists
+// operators.
 //
 // An operator whose identity no longer resolves to a name cannot be stamped --
 // chmod addresses a principal by name -- and is logged rather than dropped
@@ -146,25 +123,18 @@ func StampSocket(ctx bounded.Context, homeDir, sock string) error {
 				"operator_id", op.ID, "socket", sock)
 			continue
 		}
-		if err := chmod(ctx, "+a", OperatorACE(op.User), sock); err != nil {
+		if err := addACE(ctx, OperatorACE(op.User), sock); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func chmodBoth(ctx bounded.Context, verb, homeDir, sock, username string) error {
-	ace := OperatorACE(username)
-	if err := chmod(ctx, verb, ace, homeDir); err != nil {
-		return err
-	}
-	return chmod(ctx, verb, ace, sock)
-}
-
-func chmod(ctx bounded.Context, verb, ace, path string) error {
-	out, err := exec.CommandContext(ctx, "/bin/chmod", verb, ace, path).CombinedOutput()
+// addACE adds one entry to path's access list.
+func addACE(ctx bounded.Context, ace, path string) error {
+	out, err := exec.CommandContext(ctx, "/bin/chmod", "+a", ace, path).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("chmod %s %q %s: %w: %s", verb, ace, path, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("chmod +a %q %s: %w: %s", ace, path, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

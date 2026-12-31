@@ -3,7 +3,9 @@ package sysdaemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,8 +100,7 @@ func TestInstallPlan(t *testing.T) {
 		t.Error("missing chmod 0700 on the home")
 	}
 	// NOT recursive: the operator entry does not inherit, so stamping it down
-	// the tree would write standalone copies onto every existing artifact —
-	// copies a later revoke of the home dir could not reach.
+	// the tree would write standalone copies onto every existing artifact.
 	if !exactCall(r.calls, "/bin/chmod", "+a", opacl.OperatorACE(testOperator), home.SystemHomeDir) {
 		t.Error("missing operator ACE (home dir only)")
 	}
@@ -147,5 +148,46 @@ func TestInstallPlan(t *testing.T) {
 	}
 	if !strings.Contains(string(wroteData), "<string>/opt/homebrew/bin/runnyd</string>") {
 		t.Error("plist missing the runnyd path")
+	}
+}
+
+func TestInstallWithTwoOperators(t *testing.T) {
+	const second = "daemon" // a system account that exists on every Mac
+	r := &recordedRun{}
+	inst := newStagingInstaller(r, func(context.Context, string, string) (home.Verdict, error) {
+		return home.Verdict{Status: home.VerdictOK}, nil
+	})
+	inst.cfg.Operators = []string{testOperator, second}
+	var logged strings.Builder
+	inst.log = func(format string, args ...any) { fmt.Fprintf(&logged, format+"\n", args...) }
+	if err := inst.Install(context.Background()); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+
+	last := indexOfCall(r.calls, func(c []string) bool {
+		return slices.Equal(c, []string{"/bin/chmod", "-R", "-N", home.SystemHomeDir})
+	})
+	if last < 0 {
+		t.Fatal("missing chmod -R -N on the home")
+	}
+	for _, op := range inst.cfg.Operators {
+		i := indexOfCall(r.calls, func(c []string) bool {
+			return slices.Equal(c, []string{"/bin/chmod", "+a", opacl.OperatorACE(op), home.SystemHomeDir})
+		})
+		if i <= last {
+			t.Errorf("entry for %s is at call %d, want it after call %d", op, i, last)
+		}
+		last = i
+	}
+
+	config := home.Dir(home.SystemHomeDir).ConfigPath()
+	if !exactCall(r.calls, "/usr/sbin/chown", testOperator, config) {
+		t.Errorf("%s must own %s", testOperator, config)
+	}
+	if exactCall(r.calls, "/usr/sbin/chown", second, config) {
+		t.Errorf("%s must not own %s", second, config)
+	}
+	if want := "operators " + testOperator + ", " + second; !strings.Contains(logged.String(), want) {
+		t.Errorf("the log line must include every operator (%q):\n%s", want, logged.String())
 	}
 }

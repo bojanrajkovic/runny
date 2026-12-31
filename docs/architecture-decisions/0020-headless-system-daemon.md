@@ -21,7 +21,7 @@ macOS gives that permission automatically to any daemon that launchd starts from
 - `_runny` can read everything in the folder, including files that the operator put there. Without this entry, the daemon couldn't read a GitHub App private key that the operator copied in with mode `0600`.
 - The operator can add, replace, and delete files in the folder, such as the GitHub App's private key. To change `config.yaml`, use `runnyctl edit-config`, which has the daemon read and write the file.
 
-**The operator's entry differs by platform,** because revoking it has to remove all of the operator's access. macOS copies an inherited entry onto each new file, and removing the original leaves the copies. So on macOS, runny sets the entry only on the folder and on the daemon's socket. Windows updates inherited entries when the original changes, so there the files inherit it.
+**The operator's entry differs by platform,** because deleting the entry has to end all of the operator's access. macOS copies an inherited entry onto each new file, and removing the original leaves the copies. So on macOS, runny sets the entry only on the folder and on the daemon's socket. Windows updates inherited entries when the original changes, so there the files inherit it.
 
 **launchd must start the daemon.** The automatic permission doesn't apply to a process that moves itself into the background, so `runnyd` never does that.
 
@@ -29,7 +29,7 @@ macOS gives that permission automatically to any daemon that launchd starts from
 
 - **`sudo brew services`.** It runs the daemon as root. Homebrew has no way to choose another account.
 - **A fixed user ID for `_runny`.** Another account on the host might already have it. The installer picks a free one.
-- **A group for operators.** The daemon checks each caller's access, so it would have to ask the directory service every time.
+- **A group for operators.** On Windows, the daemon checks the caller on every call, so it would have to ask the directory service every time.
 - **A network stack inside the daemon.** It would avoid the permission entirely, but macOS already grants the permission to a system daemon.
 
 ## Consequences

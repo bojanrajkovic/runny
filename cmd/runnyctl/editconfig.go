@@ -147,8 +147,8 @@ func (c *ctl) editConfig(ctx context.Context) error {
 	if err := c.applyConfig(ctx, configPath, after); err != nil {
 		// Keep the scratch file and say where it is. visudo semantics are the
 		// claim this command makes, and applyConfig can fail for reasons that
-		// have nothing to do with the edit -- a 2s RPC deadline, a revoke that
-		// landed mid-session -- so silently deleting the operator's work is the
+		// have nothing to do with the edit -- a 2s RPC deadline, a daemon
+		// that stopped mid-session -- so silently deleting the operator's work is the
 		// one outcome that is never right.
 		keep = true
 		return fmt.Errorf("%w (your edit is kept at %s)", err, tmpPath)

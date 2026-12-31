@@ -118,7 +118,7 @@ func (r *orderedRun) run(_ context.Context, name string, args ...string) (string
 
 func newTestScmInstaller(m *fakeMgr, r *orderedRun) *scmInstaller {
 	return &scmInstaller{
-		cfg:       Config{Operator: testOperator, RunnydPath: `C:\runny\runnyd.exe`},
+		cfg:       Config{Operators: []string{testOperator}, RunnydPath: `C:\runny\runnyd.exe`},
 		connect:   func() (scmMgr, error) { return m, nil },
 		run:       r.run,
 		writeFile: func(string, []byte, os.FileMode) error { return nil },

@@ -1,55 +1,84 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bojanrajkovic/runny/internal/launchd"
 )
 
-// resolveOperator picks the operator account the system home's directory ACL
-// will grant: the explicit --operator flag wins, else $SUDO_USER. The flag-wins
-// rule covers a root invocation without sudo (e.g. CI, or `su root`), which leaves
-// SUDO_USER unset, so the operator must travel by flag there. The headless `sudo`
-// path passes no flag and still resolves off SUDO_USER. The local-user check
-// lives in Install(), so this stays pure and host-independent.
-func TestResolveOperator(t *testing.T) {
+func TestResolveOperators(t *testing.T) {
 	cases := []struct {
 		name       string
-		flag       string
+		flags      []string
 		sudoUser   string
-		want       string
+		want       []string
 		wantErrSub string // non-empty => expect an error containing this substring
 	}{
-		{name: "flag only, no SUDO_USER (root without sudo)", flag: "alice", want: "alice"},
-		{name: "flag wins over SUDO_USER", flag: "alice", sudoUser: "bob", want: "alice"},
-		{name: "SUDO_USER fallback (the headless sudo path)", sudoUser: "bob", want: "bob"},
+		{name: "flag without SUDO_USER (root without sudo)", flags: []string{"alice"}, want: []string{"alice"}},
+		{name: "flags override SUDO_USER", flags: []string{"carol", "alice"}, sudoUser: "bob", want: []string{"carol", "alice"}},
+		{name: "SUDO_USER without flags", sudoUser: "bob", want: []string{"bob"}},
+		{name: "drops duplicates and keeps the order", flags: []string{"bob", "alice", "bob"}, want: []string{"bob", "alice"}},
 		{name: "neither set", wantErrSub: "cannot determine the operator account"},
-		{name: "SUDO_USER is root (plain sudo, not from a login)", sudoUser: "root", wantErrSub: "cannot determine"},
-		{name: "explicit --operator root is refused (ACL to root is pointless)", flag: "root", wantErrSub: "cannot determine"},
+		{name: "SUDO_USER is root", sudoUser: "root", wantErrSub: "cannot determine the operator account"},
+		{name: "root is the first flag", flags: []string{"root", "alice"}, wantErrSub: "root can't be an operator"},
+		{name: "root is the last flag", flags: []string{"alice", "root"}, wantErrSub: "root can't be an operator"},
+		{name: "empty flag", flags: []string{""}, sudoUser: "bob", wantErrSub: "needs an account name"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := resolveOperator(tc.flag, tc.sudoUser)
+			got, err := resolveOperators(tc.flags, tc.sudoUser)
 			if tc.wantErrSub != "" {
-				if err == nil {
-					t.Fatalf("expected an error containing %q, got nil (result %q)", tc.wantErrSub, got)
-				}
-				if !strings.Contains(err.Error(), tc.wantErrSub) {
-					t.Fatalf("error %q does not contain %q", err.Error(), tc.wantErrSub)
+				if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+					t.Fatalf("got (%q, %v), want an error containing %q", got, err, tc.wantErrSub)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got != tc.want {
-				t.Fatalf("resolveOperator(%q, %q) = %q, want %q", tc.flag, tc.sudoUser, got, tc.want)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// parseInstallDaemon parses an install-daemon command line without running it.
+func parseInstallDaemon(t *testing.T, args ...string) (InstallDaemonCmd, error) {
+	t.Helper()
+	cli := &CLI{}
+	parser, err := newKong(cli, io.Discard, io.Discard, func(int) {})
+	if err != nil {
+		t.Fatalf("newKong: %v", err)
+	}
+	_, err = parser.Parse(append([]string{"install-daemon"}, args...))
+	return cli.InstallDaemon, err
+}
+
+func TestInstallDaemonOperatorFlagRepeats(t *testing.T) {
+	got, err := parseInstallDaemon(t, "--operator", "alice", "--operator", `CORP\bob`, "--config", "c.yaml")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if want := []string{"alice", `CORP\bob`}; !slices.Equal(got.Operator, want) {
+		t.Errorf("Operator = %q, want %q", got.Operator, want)
+	}
+}
+
+func TestInstallDaemonRejectsOperatorWithUser(t *testing.T) {
+	for _, args := range [][]string{
+		{"--user", "--operator", "alice"},
+		{"--operator", "alice", "--operator", "bob", "--user"},
+	} {
+		if _, err := parseInstallDaemon(t, args...); err == nil || !strings.Contains(err.Error(), "can't be used together") {
+			t.Errorf("%q: got %v, want an error that says the flags can't be used together", args, err)
+		}
 	}
 }
 

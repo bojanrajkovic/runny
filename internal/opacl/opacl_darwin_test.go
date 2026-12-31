@@ -4,7 +4,6 @@ package opacl
 
 import (
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -14,15 +13,13 @@ import (
 	"github.com/bojanrajkovic/runny/internal/bounded"
 )
 
-// containsUser reports whether ops includes username — test-only, since
-// production code has no need to search the operator list by name.
+// containsUser reports whether ops includes username.
 func containsUser(ops []Operator, username string) bool {
 	return slices.ContainsFunc(ops, func(o Operator) bool { return o.User == username })
 }
 
-// testGrantee/testReadOnlyGrantee are system accounts present on every Mac
-// that the current (non-root) test user does not already control — the same
-// non-root-owner claim the aclprobe spike validated on a real host.
+// testGrantee and testReadOnlyGrantee are system accounts that exist on every
+// Mac. Neither is the user who runs the tests.
 const (
 	testGrantee         = "daemon"
 	testReadOnlyGrantee = "_www"
@@ -35,55 +32,19 @@ func requireGrantee(t *testing.T) {
 	}
 }
 
-// TestGrantListRevokeRoundTrip promotes the aclprobe spike's validated
-// claims (A: non-root owner sets an inheriting ACE; D1/D2: live grant/revoke
-// on an existing node with no restart; E: cgo acl_get_file + mbr_uuid_to_id
-// reads the principal back) into a real Go test.
-func TestGrantListRevokeRoundTrip(t *testing.T) {
-	requireGrantee(t)
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+// newOperatorHome returns a temp home directory whose access list has an
+// operator entry for testGrantee, as install-daemon would write it.
+func newOperatorHome(t *testing.T, ctx bounded.Context) string {
+	t.Helper()
+	homeDir := t.TempDir()
+	if err := addACE(ctx, OperatorACE(testGrantee), homeDir); err != nil {
 		t.Fatal(err)
 	}
-	// A real socket wouldn't exist yet at Grant time in this isolated test;
-	// Grant stamps whatever path it's given directly (mirrors the live
-	// socket node, which already exists and so doesn't inherit).
-	sock := filepath.Join(homeDir, "runnyd.sock")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := bounded.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-
-	if err := Grant(ctx, homeDir, sock, testGrantee); err != nil {
-		t.Fatalf("Grant: %v", err)
-	}
-	ops, err := List(homeDir)
-	if err != nil {
-		t.Fatalf("List after grant: %v", err)
-	}
-	if !containsUser(ops, testGrantee) {
-		t.Fatalf("granted operator %q not found: %+v", testGrantee, ops)
-	}
-
-	if err := Revoke(ctx, homeDir, sock, testGrantee); err != nil {
-		t.Fatalf("Revoke: %v", err)
-	}
-	ops, err = List(homeDir)
-	if err != nil {
-		t.Fatalf("List after revoke: %v", err)
-	}
-	if containsUser(ops, testGrantee) {
-		t.Fatalf("revoked operator %q still present: %+v", testGrantee, ops)
-	}
+	return homeDir
 }
 
-// TestListUnreadableDirHasNoOperators pins the fail-open contract: a
-// directory with no extended ACL (acl_get_file returns NULL) reports no
-// operators and no error — ListOperators must not treat "nothing granted
-// yet" as a failure.
+// List returns an empty list and a nil error for a directory without an extended
+// ACL, where acl_get_file returns NULL.
 func TestListUnreadableDirHasNoOperators(t *testing.T) {
 	dir := t.TempDir()
 	ops, err := List(dir)
@@ -95,43 +56,25 @@ func TestListUnreadableDirHasNoOperators(t *testing.T) {
 	}
 }
 
-// TestListExcludesReadOnlyACE pins the fix for a real lockout bug: a home
-// dir carries TWO principal ACEs in production — the operator's (from
-// OperatorACE, which includes write) and the _runny service account's (from
-// sysdaemon's serviceACE, read-only, no write — it exists so the daemon can
-// read operator-landed files, not to make _runny an operator). List must
-// only count ACEs that can actually connect() to the socket (the write bit
-// — the aclprobe spike's claim C2), or the service account is silently
-// counted as a second "operator" and the last-operator revoke guard never
-// fires on a real install.
+// On a real install, the home dir has a read-write entry for the operator and a
+// read-only entry for the service account. List must return only the operator,
+// because an account needs write access to connect to the socket.
 func TestListExcludesReadOnlyACE(t *testing.T) {
 	requireGrantee(t)
 	if _, err := user.Lookup(testReadOnlyGrantee); err != nil {
 		t.Skipf("test principal %q not present on this host: %v", testReadOnlyGrantee, err)
 	}
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	if err := os.MkdirAll(homeDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sock := filepath.Join(homeDir, "runnyd.sock")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := bounded.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := bounded.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if err := Grant(ctx, homeDir, sock, testGrantee); err != nil {
-		t.Fatalf("Grant: %v", err)
-	}
+	homeDir := newOperatorHome(t, ctx)
 	// Stamp the exact read-only ACE serviceACE writes (sysdaemon.go), minus
 	// write/append/execute/directory-management — no import of sysdaemon to
 	// avoid a package cycle; the literal is pinned by
 	// TestACEsPinned in internal/sysdaemon.
 	readOnlyACE := "user:" + testReadOnlyGrantee + " allow " +
 		"list,search,read,readattr,readextattr,readsecurity,file_inherit,directory_inherit"
-	if out, err := exec.CommandContext(ctx, "/bin/chmod", "+a", readOnlyACE, homeDir).CombinedOutput(); err != nil {
-		t.Fatalf("stamping the read-only ACE: %v: %s", err, out)
+	if err := addACE(ctx, readOnlyACE, homeDir); err != nil {
+		t.Fatal(err)
 	}
 
 	ops, err := List(homeDir)
@@ -146,32 +89,20 @@ func TestListExcludesReadOnlyACE(t *testing.T) {
 	}
 }
 
-// TestGrantReachesNothingButTheHome is the behavioural half of the home-only
-// operator entry: after a grant, an artifact the daemon writes afterwards
-// carries no operator entry at all. This is what makes a revoke total — the
-// home dir holds the only entry there is, so removing it removes every one.
-func TestGrantReachesNothingButTheHome(t *testing.T) {
+// Files that the daemon creates in the home don't inherit the operator entry, so
+// removing the entry from the home dir ends all of the operator's access.
+func TestNewFilesDoNotInheritOperatorEntry(t *testing.T) {
 	requireGrantee(t)
 	u, err := user.Lookup(testGrantee)
 	if err != nil {
 		t.Skipf("test principal %q not present: %v", testGrantee, err)
 	}
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	if err := os.MkdirAll(homeDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sock := filepath.Join(homeDir, "runnyd.sock")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := bounded.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if err := Grant(ctx, homeDir, sock, testGrantee); err != nil {
-		t.Fatalf("Grant: %v", err)
-	}
+	homeDir := newOperatorHome(t, ctx)
 
-	// Written AFTER the grant, exactly as the daemon writes its artifacts.
+	// Create the files after adding the entry, because macOS copies inheritable
+	// entries only when it creates a file.
 	sub := filepath.Join(homeDir, "vms")
 	if err := os.MkdirAll(sub, 0o700); err != nil {
 		t.Fatal(err)
@@ -186,43 +117,24 @@ func TestGrantReachesNothingButTheHome(t *testing.T) {
 			t.Fatalf("ListIDs(%s): %v", p, err)
 		}
 		if slices.Contains(ids, u.Uid) {
-			t.Errorf("%s inherited an operator entry — a revoke of the home dir cannot reach it", p)
+			t.Errorf("%s inherited an operator entry, so removing the home dir's entry wouldn't remove it", p)
 		}
 	}
 }
 
-// TestStampSocketReachesEveryOperator covers what the operator entry no longer
-// inherits. The control socket is 0600 owned by the daemon, and an operator
-// reaches it through an ACL entry on the socket NODE — which used to arrive by
-// inheritance from the home dir. It cannot now, and the daemon re-creates the
-// socket on every start, so without this every restart would lock every
-// operator out of their own daemon.
+// The operator entry doesn't inherit, and the daemon re-creates its 0600 socket on
+// every start. Without StampSocket, a restart would lock every operator out.
 func TestStampSocketReachesEveryOperator(t *testing.T) {
 	requireGrantee(t)
 	u, err := user.Lookup(testGrantee)
 	if err != nil {
 		t.Skipf("test principal %q not present: %v", testGrantee, err)
 	}
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	if err := os.MkdirAll(homeDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sock := filepath.Join(homeDir, "runnyd.sock")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := bounded.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if err := Grant(ctx, homeDir, sock, testGrantee); err != nil {
-		t.Fatalf("Grant: %v", err)
-	}
+	homeDir := newOperatorHome(t, ctx)
 
-	// The daemon restarting: the socket node is replaced by a brand new one,
-	// which inherits nothing.
-	if err := os.Remove(sock); err != nil {
-		t.Fatal(err)
-	}
+	sock := filepath.Join(homeDir, "runnyd.sock")
 	if err := os.WriteFile(sock, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os/user"
 	"strings"
@@ -36,7 +37,18 @@ func operatorFallback() string {
 	return u.Username
 }
 
-// refuseSystemOperator is the Windows analog of resolveOperator's hardcoded
+// refuseMultipleOperators returns an error if there's more than one operator. The
+// installer resets the home's ACL before it writes the staged files, so the
+// operator must be the account that runs the installer.
+func refuseMultipleOperators(operators []string) error {
+	if len(operators) > 1 {
+		return errors.New("on Windows, --operator accepts only the account that runs install-daemon. To add another " +
+			"operator, have that person run `runnyctl install-daemon` from their own elevated prompt")
+	}
+	return nil
+}
+
+// refuseSystemOperator is the Windows analog of resolveOperators' hardcoded
 // "root" refusal: NT AUTHORITY\SYSTEM is the account an elevated prompt runs
 // as when launched non-interactively (a scheduled task, a remote PowerShell
 // session), and an ACL grant to it is as pointless as one to root.

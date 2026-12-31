@@ -3,32 +3,11 @@
 package opacl
 
 import (
-	"reflect"
 	"slices"
 	"testing"
 
 	"golang.org/x/sys/windows"
 )
-
-// TestGrantRevokeArgs pins each verb to ONE icacls invocation against ONE
-// object, with an INHERITING Modify entry — the opposite of darwin's, and
-// correct for the opposite reason: windows keeps non-protected children in sync
-// with the parent in both directions, so revokeArgs' single /remove:g against
-// the home takes the entry off every descendant that inherited it. Darwin's
-// copy-at-create inheritance cannot be undone that way, which is why its entry
-// must not inherit.
-func TestGrantRevokeArgs(t *testing.T) {
-	got := grantArgs(`C:\ProgramData\runny`, `CORP\alice`)
-	want := []string{"icacls", `C:\ProgramData\runny`, "/grant", `CORP\alice:(OI)(CI)M`}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("grantArgs =\n got %v\nwant %v", got, want)
-	}
-	got = revokeArgs(`C:\ProgramData\runny`, `CORP\alice`)
-	want = []string{"icacls", `C:\ProgramData\runny`, "/remove:g", `CORP\alice`}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("revokeArgs =\n got %v\nwant %v", got, want)
-	}
-}
 
 // TestOperatorACEShape pins the pure half of the membership rule against
 // synthetic ACE data: allow-type, not inherit-only, and a mask carrying
@@ -59,7 +38,7 @@ func TestOperatorACEShape(t *testing.T) {
 // exclusion, the SidTypeUser resolution) against a synthetic in-memory ACL:
 // the current user's allow-write ACE is a member; SYSTEM's identical ACE is
 // not (excluded structurally by its S-1-5-18 SID, the same exclusion that
-// keeps the bootstrap's SYSTEM Full grant out of the operator list on a real
+// keeps the bootstrap's SYSTEM Full grant out of the operator set on a real
 // home).
 func TestOperatorSIDsWalk(t *testing.T) {
 	tu, err := windows.GetCurrentProcessToken().GetTokenUser()

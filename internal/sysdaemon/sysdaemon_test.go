@@ -26,10 +26,10 @@ var testOperator = func() string {
 	return "root"
 }()
 
-// The ACE strings are pinned. A change here silently re-opens a read gap (the
-// daemon can't read its own config/key) or a revoke gap: the operator entry
-// must stay free of the inherit flags the service entry carries, or every
-// artifact gets a copy of it that a revoke of the home dir can never remove.
+// The ACE strings are pinned, because a wrong one fails silently. If the service
+// entry changes, the daemon may not be able to read its own config or key. If the
+// operator entry gains the inherit flags, every new file gets its own copy, and
+// removing the home dir's entry leaves those copies in place.
 func TestACEsPinned(t *testing.T) {
 	wantOp := "user:alice allow list,add_file,search,delete,add_subdirectory,delete_child," +
 		"readattr,writeattr,readextattr,writeextattr,readsecurity,read,write,append,execute"
@@ -144,7 +144,7 @@ func indexOfCall(calls [][]string, pred func([]string) bool) int {
 }
 
 func newTestInstaller(r *recordedRun, wf func(string, []byte, os.FileMode) error) *Installer {
-	cfg := Config{Operator: testOperator, RunnydPath: "/opt/homebrew/bin/runnyd"}
+	cfg := Config{Operators: []string{testOperator}, RunnydPath: "/opt/homebrew/bin/runnyd"}
 	return &Installer{cfg: cfg, run: r.run, writeFile: wf, log: func(string, ...any) {}}
 }
 
@@ -247,19 +247,19 @@ func TestInstallValidatesInputs(t *testing.T) {
 	}
 	noOp := base()
 	noOp.cfg.RunnydPath = "/x/runnyd" // operator missing
-	if err := noOp.Install(context.Background()); err == nil {
-		t.Error("Install without an operator must error")
+	if err := noOp.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "at least one operator") {
+		t.Errorf("Install without an operator: got %v, want an error that says one is required", err)
 	}
 	noRunnyd := base()
-	noRunnyd.cfg.Operator = "_nonexistent" // RunnydPath="" fires before Lookup; no OS call needed
+	noRunnyd.cfg.Operators = []string{"_nonexistent"} // RunnydPath="" fires before Lookup; no OS call needed
 	if err := noRunnyd.Install(context.Background()); err == nil {
 		t.Error("Install without a runnyd path must error")
 	}
 	badOp := base()
-	badOp.cfg.Operator = "nonexistent-runny-test-user" // resolves to nobody → Lookup fails
+	badOp.cfg.Operators = []string{testOperator, "nonexistent-runny-test-user"} // the second account doesn't exist, so Lookup fails
 	badOp.cfg.RunnydPath = "/x/runnyd"
-	if err := badOp.Install(context.Background()); err == nil {
-		t.Error("Install with an unresolvable operator must error before any mutation")
+	if err := badOp.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "nonexistent-runny-test-user") {
+		t.Errorf("Install with an unknown operator: got %v, want an error that includes the account name", err)
 	}
 }
 

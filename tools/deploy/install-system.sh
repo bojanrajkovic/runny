@@ -31,6 +31,7 @@ install -m 0755 "$RUNNYCTL" "$STAGE/runnyctl"
 echo "staged runnyd + runnyctl into $STAGE"
 
 # install-daemon resolves runnyd as the sibling of this runnyctl (now both in
-# $STAGE) and performs the account + ACL + plist + bootstrap. SUDO_USER carries
-# through exec, so the inheriting ACL is granted to the right operator.
-exec "$STAGE/runnyctl" install-daemon
+# $STAGE) and performs the account + ACL + plist + bootstrap. The script's
+# arguments go to install-daemon, so `--operator` and `--config` work here too.
+# With no `--operator`, SUDO_USER carries through exec and becomes the operator.
+exec "$STAGE/runnyctl" install-daemon "$@"

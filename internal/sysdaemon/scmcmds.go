@@ -31,10 +31,10 @@ const programDataLeakGroup = `*S-1-5-32-545`
 // The shape rests on one measured platform fact: windows keeps a
 // NON-protected child in sync with its parent's inheritable entries
 // automatically, for additions AND removals. So the home directory is the only
-// object that ever needs an entry written to it, and children inherit —
-// including a later `operator revoke`, whose removal propagates down with no
-// walk. That is the opposite of darwin, where inheritance is copy-at-create and
-// the operator entry must therefore NOT inherit (internal/opacl).
+// object that needs an entry, and its children inherit that entry. Removing an
+// operator's entry from the home also removes the inherited entries. On darwin,
+// inheritance is copy-at-create, so the operator entry must NOT inherit
+// (internal/opacl).
 //
 // The corollary is that nothing below the home may be protected. A protected
 // child stops tracking the parent in both directions — which is what an earlier

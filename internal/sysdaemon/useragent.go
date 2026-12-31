@@ -20,15 +20,28 @@ type UserAgent struct {
 	log             func(format string, args ...any)
 }
 
-// NewUserAgent builds a UserAgent that runs the real launchctl and logs
-// progress to stdout.
-func NewUserAgent(launchAgentsDir string, uid int) *UserAgent {
+// UserPlistPath returns the path of the current user's LaunchAgent plist.
+func UserPlistPath() (string, error) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolving home dir: %w", err)
+	}
+	return filepath.Join(h, "Library", "LaunchAgents", Label+".plist"), nil
+}
+
+// NewUserAgent returns a UserAgent for the current user. The UserAgent runs the
+// real launchctl and logs progress to stdout.
+func NewUserAgent() (*UserAgent, error) {
+	plistPath, err := UserPlistPath()
+	if err != nil {
+		return nil, err
+	}
 	return &UserAgent{
-		LaunchAgentsDir: launchAgentsDir,
-		UID:             uid,
+		LaunchAgentsDir: filepath.Dir(plistPath),
+		UID:             os.Getuid(),
 		run:             execRunner,
 		log:             func(f string, a ...any) { fmt.Printf(f+"\n", a...) },
-	}
+	}, nil
 }
 
 // PlistPath returns the path of the user's LaunchAgent plist.

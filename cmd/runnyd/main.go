@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -98,9 +99,6 @@ func run(parent context.Context) error {
 		return err
 	}
 	dir = doctorHome(*checkOnly, *configFlag, dir)
-	// Computed once here rather than re-derived at each of its two other
-	// use sites (the upgrade notice below, and Server.IsSystemDaemon) —
-	// each doing its own dir.String() == home.SystemHomeDir comparison.
 	isSystemDaemon := dir.String() == home.SystemHomeDir
 	// Skipped for every -doctor run, not just one pointed at another
 	// deployment: scaffolding and re-moding is a REPAIR, which a read-only
@@ -415,7 +413,7 @@ func run(parent context.Context) error {
 		// seam (a refusal there would have no good answer).
 		exitGate: func(acceptedSHA string) (bool, string) {
 			return exitConfigVerdict(ctx, logger, configPath, prefix, acceptedSHA,
-				d.deferConfigParse.Load(), deferralPlistPath(dir), execConfigTest)
+				d.deferConfigParse.Load(), respawnPlistPath(dir), execConfigTest)
 		},
 	}
 	for _, s := range slots {
@@ -460,29 +458,23 @@ func run(parent context.Context) error {
 		go sampler.run(ctx)
 	}
 
-	// A system daemon also logs when it falls behind the binary launchd would
-	// respawn it as, so a headless operator reading logs — not running runnyctl —
-	// sees the same upgrade hint the CLI prints. The target is read from the
-	// daemon's own LaunchDaemon plist, re-resolving symlinks now (a brew upgrade
-	// repoints the opt-symlink without rewriting the plist); never from
-	// os.Executable, which would always report the running version and so could
-	// never detect a newer on-disk binary. Log-only — the daemon never respawns
-	// itself. Only the system daemon has a plist to read; a per-user agent stays
-	// quiet.
-	if isSystemDaemon {
-		notice := &upgradeNotice{
-			log:     logger,
-			running: versioncore.Core(version),
-			resolve: func(ctx context.Context) string {
-				v, ok := respawn.TargetVersion(ctx, dir)
-				if !ok {
-					return ""
-				}
-				return versioncore.Core(v)
-			},
-		}
-		go notice.run(ctx)
+	// Log a message when launchd would start a newer runnyd than the one that's
+	// running, so an operator who reads logs instead of running runnyctl sees the
+	// same upgrade hint. The path of the newer binary comes from the daemon's
+	// launchd plist, because os.Executable returns the path of the running version.
+	// If the plist doesn't exist, runnyd doesn't log the message.
+	notice := &upgradeNotice{
+		log:     logger,
+		running: versioncore.Core(version),
+		resolve: func(ctx context.Context) string {
+			v, ok := respawn.TargetVersion(ctx, respawnPlistPath(dir))
+			if !ok {
+				return ""
+			}
+			return versioncore.Core(v)
+		},
 	}
+	go notice.run(ctx)
 
 	// SIGHUP maps to the same validated reload path; the channel was claimed
 	// before the startup gauntlet (above) so the default process-terminate
@@ -580,11 +572,9 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 	// Refuse UpgradeReload outright where in-place binary upgrade cannot
 	// happen, BEFORE any drain starts. Accepting it and quietly behaving like a
 	// plain reload would be a silent failure of the worst kind: the operator
-	// believes they upgraded the binary when they only reloaded config. Refusing
-	// early also removes the pre-drain half of the hang this used to cause —
-	// deferralPlistPath returning "" is the other half, and keeps the exit gate
-	// honest for any drain that starts by another route.
-	if deferToRespawnTarget && systemRespawnTargetPath() == "" {
+	// believes they upgraded the binary when they only reloaded config.
+	plistPath := respawnPlistPath(dir)
+	if deferToRespawnTarget && plistPath == "" {
 		detail := "in-place binary upgrade is not possible on this platform: a running executable cannot be replaced, " +
 			"so no newer binary can be staged at the path the service supervisor would respawn. " +
 			"Let the slots finish their jobs, then upgrade the package. On Windows, `choco upgrade runny` restarts " +
@@ -595,12 +585,18 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 			Draining:     d.Reason(),
 		}
 	}
+	// Without a plist, runnyd can't find the binary that launchd would start next,
+	// so handle UpgradeReload like a plain reload. Otherwise the exit gate would
+	// reject the config on every attempt, and the drained daemon would never exit.
+	if _, err := os.Stat(plistPath); errors.Is(err, fs.ErrNotExist) {
+		deferToRespawnTarget = false
+	}
 	sha, failed, warnings := preflightReload(ctx, dir, configPath)
 	// RPC-gated deferral: on a lone config-parse failure, UpgradeReload may
 	// ask the respawn target whether it accepts the config. If so, clear the
 	// failure and let the drain proceed; if not (stale symlink = target is the
 	// old binary), substitute a synthetic check so the operator knows why.
-	failed = parseDeferralCheck(ctx, configPath, deferralPlistPath(dir), failed, deferToRespawnTarget, execConfigTest)
+	failed = parseDeferralCheck(ctx, configPath, plistPath, failed, deferToRespawnTarget, execConfigTest)
 	for _, c := range warnings {
 		logger.Warn("reload validation warning (not blocking)", "check", c.Name, "detail", c.Detail)
 	}
@@ -646,13 +642,7 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 	// before the flag lands. The flag only gates the exit gate, which never
 	// runs until draining, so setting it pre-Start is safe; it also covers the
 	// merge case (a wedge drain a later UpgradeReload joins mid-flight).
-	//
-	// System-daemon-only, same as the preflight deferral: runnyd reads the
-	// respawn target only from the system daemon's plist, so deferralPlistPath
-	// returns "" for any other daemon. With this condition, the exit gate and
-	// the preflight both report the parse error for a per-user agent, instead of
-	// a respawn-target error.
-	if deferToRespawnTarget && deferralPlistPath(dir) != "" {
+	if deferToRespawnTarget {
 		d.SetDeferConfigParse()
 	}
 	startedDrain := d.Start(drainReason, sha)

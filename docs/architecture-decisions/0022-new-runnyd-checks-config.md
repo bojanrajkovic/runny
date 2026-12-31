@@ -14,7 +14,7 @@ After an upgrade puts a new `runnyd` on disk, the old one keeps running until it
 
 **A warning means that the config loads but looks wrong.** The check warns when the slots together ask for more CPU or memory than the host has, or when a time limit is very short.
 
-**An operator updates a system daemon with `runnyctl upgrade-daemon`.** The daemon never replaces itself. When a newer version is installed, the daemon logs a message, and `runnyctl` prints a warning.
+**On macOS, an operator updates the daemon with `runnyctl upgrade-daemon`.** The daemon never replaces itself. When a newer version is installed, the daemon logs a message, and `runnyctl` prints a warning.
 
 **The upgrade uses its own API call, `UpgradeReload`.** Suppose that the config uses a setting that only the new version knows. The old daemon can't read that file, so a normal reload would reject it. With `UpgradeReload`, if the old daemon can't read the file, it runs the new `runnyd`'s check instead. It checks again before it exits. Both times it runs the `runnyd` that launchd will start next, so the upgrade fails if the new version isn't installed yet.
 
@@ -30,4 +30,5 @@ After an upgrade puts a new `runnyd` on disk, the old one keeps running until it
 
 - `-test-config` and the daemon's own check before it exits must share their code. Otherwise, one could accept a config that the other rejects.
 - If only the new version can read the config, the upgrade skips the GitHub and registry checks. A problem with either then shows up after the restart.
-- Only a system daemon on macOS can use the new `runnyd`'s check this way. On a user's own daemon, `UpgradeReload` does the same as a normal reload. On Windows, the daemon rejects it ([ADR-0010](0010-release-engineering.md#upgrades-on-windows)).
+- The old daemon reads the path of the new `runnyd` from the old daemon's launchd plist. If that file doesn't exist, for example because someone started the daemon by hand, `UpgradeReload` works like a normal reload, and the daemon doesn't log that a newer version is installed.
+- `UpgradeReload` works only on macOS. On Windows, the daemon rejects it ([ADR-0010](0010-release-engineering.md#upgrades-on-windows)).

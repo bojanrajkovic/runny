@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 
+	"github.com/bojanrajkovic/runny/internal/home"
 	"github.com/bojanrajkovic/runny/internal/statemachine"
 	"github.com/bojanrajkovic/runny/internal/tart"
 	"github.com/bojanrajkovic/runny/internal/vm"
@@ -42,8 +43,6 @@ func vmPreflight() (bool, string) {
 // attribute (see telemetry.Setup's backend param).
 func vmBackendName() string { return "hcs" }
 
-// systemRespawnTargetPath: none on this platform. See the darwin
-// implementation for why an empty path is a statement about the platform, not
-// a missing feature -- a running executable cannot be replaced in place here,
-// so no newer binary can be staged at the path the supervisor would respawn.
-func systemRespawnTargetPath() string { return "" }
+// respawnPlistPath returns "", because a newer binary can't be installed here
+// while the old process runs. platform_darwin.go has the details.
+func respawnPlistPath(home.Dir) string { return "" }

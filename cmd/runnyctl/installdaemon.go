@@ -140,11 +140,10 @@ func installUserDaemon() error {
 	if err != nil {
 		return err
 	}
-	agentsDir, err := launchAgentsDir()
+	agent, err := sysdaemon.NewUserAgent()
 	if err != nil {
 		return err
 	}
-	agent := sysdaemon.NewUserAgent(agentsDir, os.Getuid())
 	if err := agent.Install(context.Background(), runnyd, dir); err != nil {
 		return err
 	}
@@ -164,23 +163,15 @@ func uninstallUserDaemon() error {
 	if err := requireUserInstall("uninstall-daemon"); err != nil {
 		return err
 	}
-	agentsDir, err := launchAgentsDir()
+	agent, err := sysdaemon.NewUserAgent()
 	if err != nil {
 		return err
 	}
-	if err := sysdaemon.NewUserAgent(agentsDir, os.Getuid()).Uninstall(context.Background()); err != nil {
+	if err := agent.Uninstall(context.Background()); err != nil {
 		return err
 	}
 	fmt.Println("Kept ~/.runny, which contains your config, logs, and images.")
 	return nil
-}
-
-func launchAgentsDir() (string, error) {
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolving home dir: %w", err)
-	}
-	return filepath.Join(h, "Library", "LaunchAgents"), nil
 }
 
 // resolveRunnyd locates the runnyd sibling of the running runnyctl (via

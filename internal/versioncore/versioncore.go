@@ -20,8 +20,8 @@ import (
 // internal/socket's much heavier dependency graph (statemachine, cgo/vz) just
 // to read one constant. Bump it when the daemon gains a feature a client must
 // detect before relying on it. In version 2, the daemon reports boot_id,
-// config_sha256, drain_seq, and exit_held. Clients use these fields to follow
-// a reload and to confirm that the new process loaded the right config.
+// config_sha256, and exit_held. Clients use these fields to wait for a reload
+// and to confirm that the new process loaded the right config.
 const WireProtocolVersion uint32 = 2
 
 var coreRE = regexp.MustCompile(`^\d+\.\d+\.\d+`)

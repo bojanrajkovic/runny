@@ -114,26 +114,26 @@ func (r *ResumeCmd) Run(c *ctl, ctx context.Context) error {
 
 type ReloadCmd struct {
 	Reason         string        `help:"reason recorded in the daemon log and cycle records"`
-	Wait           bool          `help:"follow the drain and confirm the respawn came up on this config"`
-	RespawnTimeout time.Duration `default:"90s" help:"max wait for the respawn after the daemon exits"`
+	Wait           bool          `help:"wait for the daemon to restart, and confirm that it loaded this config"`
+	RespawnTimeout time.Duration `default:"90s" help:"max wait for the restart after the daemon stops answering"`
 	Timeout        time.Duration `help:"optional hard cap on the entire wait (0 = none)"`
 }
 
 func (r *ReloadCmd) Run(c *ctl, ctx context.Context) error {
 	if r.Wait {
-		return c.reloadWait(ctx, r.Reason, c.plainReload, defaultFollowOpts(r.RespawnTimeout, r.Timeout))
+		return c.reloadWait(ctx, r.Reason, c.plainReload, waitOpts{respawnTimeout: r.RespawnTimeout, overallTimeout: r.Timeout})
 	}
 	return c.reload(ctx, r.Reason)
 }
 
 type UpgradeDaemonCmd struct {
 	Force          bool          `help:"upgrade despite config warnings (never overrides a hard error)"`
-	RespawnTimeout time.Duration `default:"90s" help:"max wait for the respawn after the daemon exits"`
+	RespawnTimeout time.Duration `default:"90s" help:"max wait for the restart after the daemon stops answering"`
 	Timeout        time.Duration `help:"optional hard cap on the entire wait (0 = none)"`
 }
 
 func (u *UpgradeDaemonCmd) Run(c *ctl, ctx context.Context) error {
-	return c.upgradeDaemon(ctx, u.Force, defaultFollowOpts(u.RespawnTimeout, u.Timeout))
+	return c.upgradeDaemon(ctx, u.Force, waitOpts{respawnTimeout: u.RespawnTimeout, overallTimeout: u.Timeout})
 }
 
 type WhyCmd struct {

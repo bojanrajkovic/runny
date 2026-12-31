@@ -654,13 +654,13 @@ func TestReloadAcceptedCarriesVerdictFields(t *testing.T) {
 // A client uses these fields to follow a reload, so GetStatus must return them:
 //   - a non-empty per-process boot_id
 //   - the loaded config hash
-//   - the drain progress counter and the held flag
+//   - exit_held, which is true while the daemon waits for a config fix
 //   - a protocol_version of at least 2, which means that the daemon reports the others
 func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	srv.ConfigSHA256 = "deadbeef"
 	srv.DrainFn = func() DrainState {
-		return DrainState{Reason: "config reload (rpc): x", ExitHeld: true, Seq: 7}
+		return DrainState{Reason: "config reload (rpc): x", ExitHeld: true}
 	}
 	resp, err := dial(t, srv).GetStatus(t.Context(), &runnyv1.GetStatusRequest{})
 	if err != nil {
@@ -672,8 +672,8 @@ func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	if resp.GetConfigSha256() != "deadbeef" {
 		t.Errorf("config_sha256 = %q", resp.GetConfigSha256())
 	}
-	if resp.GetDrainSeq() != 7 || !resp.GetExitHeld() {
-		t.Errorf("drain_seq/exit_held dropped: seq=%d held=%v", resp.GetDrainSeq(), resp.GetExitHeld())
+	if !resp.GetExitHeld() {
+		t.Error("exit_held = false, want true")
 	}
 	if versioncore.WireProtocolVersion < 2 || resp.GetProtocolVersion() != versioncore.WireProtocolVersion {
 		t.Errorf("protocol_version = %d, want %d (>= 2)", resp.GetProtocolVersion(), versioncore.WireProtocolVersion)

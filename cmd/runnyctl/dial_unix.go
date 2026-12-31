@@ -14,7 +14,8 @@ import (
 // the leading "/" in an absolute unix path completes it to "unix:///abs/path").
 func dial(socketPath string) (*grpc.ClientConn, error) {
 	return grpc.NewClient("unix:"+socketPath,
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		reconnectEverySecond())
 }
 
 // socketPresent reports whether the daemon socket is present on disk. It only

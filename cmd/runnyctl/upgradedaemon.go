@@ -37,7 +37,7 @@ func decideUpgrade(status string, force bool) (proceed bool, refusal string) {
 // drain-gated reload that respawns the daemon onto the new binary. brew owns the
 // binary delivery, so there is no re-stage here, and the daemon never
 // self-upgrades: this is operator-driven.
-func (c *ctl) upgradeDaemon(ctx context.Context, force bool, opts followOpts) error {
+func (c *ctl) upgradeDaemon(ctx context.Context, force bool, opts waitOpts) error {
 	runnyd, err := resolveRunnyd()
 	if err != nil {
 		return err

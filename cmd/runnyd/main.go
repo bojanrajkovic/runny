@@ -435,10 +435,6 @@ func run(parent context.Context) error {
 	srv.PruneFn = func(ctx context.Context, apply bool) socket.PrunePlan {
 		return runPrune(ctx, apply, slots, dir, cfg)
 	}
-	// Deliver drain-progress bumps (slot transitions, exit-gate hold flips) to
-	// watchers immediately, so a follower's stall timer tracks real progress
-	// rather than the 30s heartbeat.
-	d.onProgress = srv.NotifyProgress
 
 	// Publish the daemon's Local Network (TCC) grant so clients can warn about a
 	// missing grant before the first guest dial fails with "no route to host".
@@ -448,7 +444,7 @@ func run(parent context.Context) error {
 	if runtime.GOOS == "darwin" {
 		// Wire the read Fn AND the change hook before starting the goroutine, so the
 		// first sample's notify pushes a snapshot that already reads the sampler.
-		sampler := &localNetworkSampler{onChange: srv.NotifyProgress}
+		sampler := &localNetworkSampler{onChange: srv.NotifyWatchers}
 		srv.LocalNetworkGrantFn = sampler.read
 		go sampler.run(ctx)
 	}

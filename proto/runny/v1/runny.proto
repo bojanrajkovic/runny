@@ -243,7 +243,7 @@ message GetStatusResponse {
   google.protobuf.Duration inject_handler_wait = 5;
   // Monotonic wire-contract version, bumped when the daemon gains a feature a
   // client must detect before relying on it. A daemon at version 2 or
-  // later reports boot_id, config_sha256, drain_seq, and exit_held.
+  // later reports boot_id, config_sha256, and exit_held.
   uint32 protocol_version = 6;
   // SHA-256 (hex) of the raw config bytes THIS running process loaded at its
   // cold start. A reload-following client compares it against the hash the
@@ -258,22 +258,14 @@ message GetStatusResponse {
   // instance-id, which names the host's runner family and is STABLE across
   // respawns (it cannot discriminate).
   string boot_id = 8;
-  // A monotone counter the daemon bumps on each real drain-progress event (a
-  // slot transitioning while draining, or the exit-gate hold being set or
-  // cleared) — NOT on the periodic status heartbeat. A reload-following client
-  // resets its progress-stall timer only when this CHANGES, so a wedged daemon
-  // that still answers the 30s heartbeat (frozen drain_seq) no longer masks a
-  // stalled drain. The counter changes only while the daemon is draining. The
-  // client checks whether the counter changed and ignores its value, so counting
-  // an event twice is harmless.
-  uint64 drain_seq = 9;
-  // True while the drain has converged but the exit gate is REFUSING to exit
-  // onto a config that no longer parses (the human-readable detail is appended
-  // to `draining`). The held state is operator-actionable and indefinite by
-  // design — fixing the file releases it — so a reload-following client must
-  // suppress its progress-stall while this is set rather than report a false
-  // "the daemon may be hung". An authoritative flag, not derivable from the
-  // `draining` string (clients must never re-parse the reason).
+  // Don't reuse this number. A client from an earlier release may still read the old field.
+  reserved 9;
+  reserved "drain_seq";
+  // True while the daemon can't restart because the new process would reject the
+  // config file. Every slot is already paused or wedged. The daemon waits until
+  // someone fixes the file, so a client should tell the operator to fix it.
+  // `draining` includes the reason as text. Clients must read this flag instead
+  // of parsing `draining`.
   bool exit_held = 10;
   // The daemon's live Local Network (TCC) grant classification (see
   // LocalNetworkGrant). Sampled off the status hot path and cached, so it is at

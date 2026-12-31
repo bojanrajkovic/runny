@@ -43,17 +43,6 @@ type drainer struct {
 	exitGate func(acceptedSHA string) (ok bool, detail string)
 	// retryEvery overrides the held-exit-gate revalidation interval (tests).
 	retryEvery time.Duration
-	// onProgress is called on each drain-progress event (a slot transition
-	// while draining, or an exit-gate hold flip). Wired to the socket server's
-	// watch fan-out so a following client's stall timer resets on real
-	// progress without waiting out the 30s heartbeat. Nil = not wired (tests).
-	onProgress func()
-
-	// seq is the monotone drain-progress counter published as drain_seq. Bumped
-	// only on real progress (never the heartbeat), so a frozen seq across
-	// heartbeats is the signal of a stalled drain. Atomic: read off the RPC
-	// path, written from FSM goroutines.
-	seq atomic.Uint64
 	// deferConfigParse is set by an UpgradeReload-caused drain; the exit gate
 	// reads it to decide whether a config-parse failure may be deferred to the
 	// respawn target's -test-config (a forward-only edit the old binary rejects).
@@ -69,29 +58,10 @@ type drainer struct {
 	retryStop   func() // stops the exit-gate retry ticker
 }
 
-// progress records one drain-progress event: it bumps the published counter
-// and kicks the watch fan-out so followers see movement immediately. Safe from
-// an FSM goroutine — the increment is atomic and onProgress is a non-blocking
-// notify.
-func (d *drainer) progress() {
-	d.seq.Add(1)
-	if d.onProgress != nil {
-		d.onProgress()
-	}
-}
-
-// setHold updates the exit-gate hold detail and records drain progress when the
-// held state flips (empty<->non-empty). The flip is a real drain event that
-// does NOT run through a slot's OnChange, so bumping here is what makes a hold
-// set or release visible to followers before the next 30s heartbeat.
 func (d *drainer) setHold(detail string) {
 	d.mu.Lock()
-	flipped := (d.holdDetail == "") != (detail == "")
+	defer d.mu.Unlock()
 	d.holdDetail = detail
-	d.mu.Unlock()
-	if flipped {
-		d.progress()
-	}
 }
 
 // stableStatus is the per-slot convergence predicate: the states that
@@ -161,16 +131,13 @@ func (d *drainer) Reason() string {
 	return d.reasonLocked()
 }
 
-// State is the structured drain status the socket server publishes: the reason
-// and held flag are read together under the lock so they never disagree; seq is
-// a monotone atomic read taken separately, which is fine — a follower watches
-// it for change, not an exact value. Wired as the server's DrainFn.
+// State returns the drain status that the socket server publishes. It reads the
+// reason and the held flag under one lock, so the two always match. The server
+// calls it through DrainFn.
 func (d *drainer) State() socket.DrainState {
 	d.mu.Lock()
-	st := socket.DrainState{Reason: d.reasonLocked(), ExitHeld: d.holdDetail != ""}
-	d.mu.Unlock()
-	st.Seq = d.seq.Load()
-	return st
+	defer d.mu.Unlock()
+	return socket.DrainState{Reason: d.reasonLocked(), ExitHeld: d.holdDetail != ""}
 }
 
 // Exited reports whether the drainer called stop() to hand off to launchd.
@@ -197,9 +164,6 @@ func (d *drainer) observe(st statemachine.Status) {
 	} else {
 		d.Start("wedged guest: a VM survived force-stop (see the slot's cycle record)", "")
 	}
-	// A slot transition observed during a drain is real forward progress;
-	// record it so a follower's stall timer resets (heartbeats alone do not).
-	d.progress()
 	d.recheck()
 }
 

@@ -61,9 +61,8 @@ type ReloadResult struct {
 	ConfigSHA256        string
 }
 
-// DrainState is the structured drain status the server publishes on
-// GetStatus, read from the drainer as a unit so the reason, the held flag, and
-// the progress counter never disagree across separate calls.
+// DrainState is the drain status that the server returns from GetStatus. The
+// server gets both fields in one call, so they always match.
 type DrainState struct {
 	// Reason is the human-readable drain reason, with the exit-gate hold
 	// annotation appended when held; "" = not draining.
@@ -72,9 +71,6 @@ type DrainState struct {
 	// that no longer parses. Authoritative — clients gate on it, never re-parse
 	// Reason.
 	ExitHeld bool
-	// Seq is a monotone drain-progress counter; a following client resets its
-	// stall timer when it changes.
-	Seq uint64
 }
 
 // PruneItem is one artifact the prune planner has identified for reclaim.
@@ -138,8 +134,7 @@ type Server struct {
 	// running binary's own parser rejects a forward-only config. The verb is
 	// the access boundary — plain Reload cannot defer. Nil = Unimplemented.
 	UpgradeReloadFn func(ctx context.Context, reason string) ReloadResult
-	// DrainFn reports the structured drain state (reason, held flag, progress
-	// counter) as a unit. Nil = never draining.
+	// DrainFn returns the current drain status. Nil = never draining.
 	DrainFn func() DrainState
 	// LocalNetworkGrantFn reports the daemon's live Local Network (TCC) grant
 	// classification, published as GetStatusResponse.local_network_grant. The
@@ -200,10 +195,10 @@ func (s *Server) notify() {
 	})
 }
 
-// NotifyProgress is the exported seam the drainer wires as its progress hook: a
-// drain_seq bump pushes a snapshot to watchers at once rather than waiting out
-// the heartbeat. Same non-blocking fan-out as notify(), safe from an FSM goroutine.
-func (s *Server) NotifyProgress() { s.notify() }
+// NotifyWatchers sends a new status to every open WatchStatus call without
+// waiting for the next heartbeat. The Local Network sampler calls it when the
+// grant changes. It never blocks.
+func (s *Server) NotifyWatchers() { s.notify() }
 
 // recoveryUnary / recoveryStream convert a panicking handler into a recorded
 // codes.Internal instead of crashing the daemon. grpc-go does not recover
@@ -331,7 +326,6 @@ func (s *Server) snapshot() *runnyv1.GetStatusResponse {
 		ProtocolVersion: versioncore.WireProtocolVersion,
 		BootId:          s.BootID,
 		ConfigSha256:    s.ConfigSHA256,
-		DrainSeq:        ds.Seq,
 		ExitHeld:        ds.ExitHeld,
 	}
 	if s.LocalNetworkGrantFn != nil {

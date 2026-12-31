@@ -95,10 +95,9 @@ Reconnecting to the socket doesn't prove that a reload worked, because launchd a
 
 If the hash is different, someone edited the file during the drain, and `runnyctl` reports a failure.
 
-By default, `runnyctl` doesn't limit the whole drain, because a job can run for hours. To set a limit, add `--timeout`. With or without that limit, `runnyctl` stops waiting in two cases:
+After the daemon accepts the reload, `runnyctl` polls the daemon's status once a second. By default, `runnyctl` doesn't limit the whole wait, because a job can run for hours. To set a limit, add `--timeout`.
 
-- **The drain stops making progress for 90 seconds.** The daemon increases `drain_seq` whenever a slot changes state. This limit applies only after every slot has paused or is wedged, and not while the daemon is waiting for someone to fix the config file.
-- **The old daemon is gone, and no new one answers within 90 seconds.**
+`runnyctl` also stops waiting if no daemon answers for 90 seconds. If the old daemon answers again, the 90 seconds start over. To change that limit, set `--respawn-timeout`. If you press Ctrl-C or the wait reaches the `--timeout` limit, `runnyctl` stops waiting, but the daemon still finishes the reload.
 
 [ADR-0017](../architecture-decisions/0017-confirming-reload-convergence.md) lists the alternatives.
 

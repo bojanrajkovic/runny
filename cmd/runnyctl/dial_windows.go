@@ -150,7 +150,8 @@ func dial(socketPath string) (*grpc.ClientConn, error) {
 			}
 			return conn, nil
 		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		reconnectEverySecond())
 }
 
 // socketPresent steers only connHint's wording. On windows the control channel

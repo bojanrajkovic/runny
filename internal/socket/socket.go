@@ -329,7 +329,7 @@ func (s *Server) snapshot() *runnyv1.GetStatusResponse {
 	// Report how long InjectDebugKey waits, so `runnyctl debug` can set a
 	// longer deadline.
 	if s.Config != nil {
-		resp.InjectHandlerWait = durationpb.New(s.injectBounds())
+		resp.InjectHandlerWait = durationpb.New(s.injectHandlerWait())
 	}
 	for _, slot := range s.Slots {
 		resp.Slots = append(resp.Slots, statusToProto(slot.Status()))
@@ -337,12 +337,12 @@ func (s *Server) snapshot() *runnyv1.GetStatusResponse {
 	return resp
 }
 
-// injectBounds returns how long InjectDebugKey waits for the slot's reply.
+// injectHandlerWait returns how long InjectDebugKey waits for the slot's reply.
 // The slot may have to finish a reconcile before it handles the command, so the
 // wait includes one reconcile, the work in the guest, and some slack. GetStatus
 // reports the wait so that a client can set a longer deadline and receive the
 // reply.
-func (s *Server) injectBounds() time.Duration {
+func (s *Server) injectHandlerWait() time.Duration {
 	return s.Config.Limits.ReconcileInterval.D() + 3*s.Config.Deadlines.SecureSSH.D() + 20*time.Second
 }
 
@@ -767,7 +767,7 @@ func (s *Server) InjectDebugKey(ctx context.Context, req *runnyv1.InjectDebugKey
 	select {
 	case <-ctx.Done():
 		return nil, status.FromContextError(ctx.Err()).Err()
-	case <-time.After(s.injectBounds()):
+	case <-time.After(s.injectHandlerWait()):
 		return nil, status.Errorf(codes.DeadlineExceeded,
 			"slot %s didn't reply in time and may still install the key; "+
 				"to check, run `runnyctl status` and look for DEBUG or \"debug hold armed\"", slot.Name())

@@ -219,8 +219,8 @@ func (d Dialer) Rotate(ctx bounded.Context, addr string, g statemachine.Guest, g
 	}
 
 	// The reconnect above proved that the cycle key works. Now prove that the
-	// password doesn't. The
-	// drop-in can silently lose — sshd is first-obtained-value-wins across
+	// password doesn't. The drop-in can silently lose — sshd is
+	// first-obtained-value-wins across
 	// lexically-ordered includes, and image fleets ship their own auth
 	// drop-ins — and a guest that still takes the password while reporting
 	// SECURE_SSH ok is the silent un-hardening this state exists to kill.

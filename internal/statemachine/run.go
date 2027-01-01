@@ -105,10 +105,10 @@ func (c *run) beginStep(ctx context.Context, state State, mut func(*Status)) (co
 }
 
 // publish writes one fact to the cycle record and the live status under one
-// lock, calls the status listeners, and then emits the fact's obs event. The
-// record, the status, and the event get the same value because one function
-// writes all three. recordOperatorKey doesn't use publish: it has no obs event
-// of its own, because its callers emit the audit events.
+// lock, calls the status listeners, and then emits the fact's obs event. One
+// call updates all three, so a caller can't update one and forget another.
+// recordOperatorKey calls cell.update directly, because its callers emit the
+// audit events for the key.
 func (c *run) publish(ctx context.Context, ev obs.Event, mut func(*cycle.Record, *Status)) {
 	c.cell.update(func(st *Status) { mut(c.rec, st) })
 	obs.Emit(ctx, ev)

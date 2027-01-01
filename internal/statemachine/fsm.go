@@ -354,11 +354,11 @@ type Slot struct {
 	cell *statusCell
 }
 
-// CmdBufferSize is Command's non-blocking send buffer: enough to absorb a
+// cmdBufferSize is Command's non-blocking send buffer: enough to absorb a
 // burst of operator commands without wedging the control surface, small
 // enough that a slot stuck forever (Run never draining it) still bounds
 // memory.
-const CmdBufferSize = 8
+const cmdBufferSize = 8
 
 func NewSlot(name string, deps Deps) *Slot {
 	if deps.Log == nil {
@@ -368,7 +368,7 @@ func NewSlot(name string, deps Deps) *Slot {
 	return &Slot{
 		name: name,
 		deps: deps,
-		cmds: make(chan Command, CmdBufferSize),
+		cmds: make(chan Command, cmdBufferSize),
 		wake: make(chan struct{}, 1),
 		cell: newStatusCell(name, deps.Pool),
 	}
@@ -391,7 +391,7 @@ func NewSlotForTest(name string, status Status) *Slot {
 	return &Slot{
 		name: name,
 		deps: Deps{Log: slog.Default().With("slot", name)},
-		cmds: make(chan Command, CmdBufferSize),
+		cmds: make(chan Command, cmdBufferSize),
 		cell: &statusCell{status: status, paused: status.Paused},
 	}
 }

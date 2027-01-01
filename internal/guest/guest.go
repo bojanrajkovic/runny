@@ -60,10 +60,10 @@ func (d Dialer) WaitFor(ctx bounded.Context, addr, goos string) (statemachine.Gu
 	return &Guest{c: c, addr: addr, cfg: d.SSH, interval: d.interval(), goos: goos}, nil
 }
 
-// Guest is one authenticated session into a booted runner VM. It retains the
-// addr and sshx.Config that built its current client so it can Redial after a
-// transport death (a guest reboot mid-DEBUG) and so HostKeys can
-// surface the pins.
+// Guest is one authenticated session into a booted runner VM. It stores the
+// addr and sshx.Config that its client was dialed with. InstallAuthorizedKey
+// and PullDebugSession use them to dial their own connections, and HostKeys
+// returns the host keys pinned in the config.
 type Guest struct {
 	c        *sshx.Client
 	addr     string
@@ -107,9 +107,7 @@ func (g *Guest) runStep(ctx bounded.Context, what, cmd string, input io.Reader) 
 // success — capture-host-keys parses it. Not for PullDiag/PullDebugSession
 // (both discard the exit code entirely; they're best-effort tails, not a
 // step that fails on a nonzero exit) or InstallAuthorizedKey (runs over its
-// own short-lived connection, not g.c, and reclassifies a session-open exec
-// error into ErrGuestUnreachable — a distinction this generic exit-code
-// check can't express).
+// own short-lived connection, not g.c).
 func (g *Guest) runStepOutput(ctx bounded.Context, what, cmd string, input io.Reader) ([]byte, error) {
 	var (
 		out  []byte
@@ -220,8 +218,9 @@ func (d Dialer) Rotate(ctx bounded.Context, addr string, g statemachine.Guest, g
 		return nil, fmt.Errorf("rotate: reconnecting with cycle key: %w", err)
 	}
 
-	// The keyed redial proves the positive; now prove the negative. The
-	// drop-in can silently lose — sshd is first-obtained-value-wins across
+	// The reconnect above proved that the cycle key works. Now prove that the
+	// password doesn't. The drop-in can silently lose — sshd is
+	// first-obtained-value-wins across
 	// lexically-ordered includes, and image fleets ship their own auth
 	// drop-ins — and a guest that still takes the password while reporting
 	// SECURE_SSH ok is the silent un-hardening this state exists to kill.
@@ -233,8 +232,8 @@ func (d Dialer) Rotate(ctx bounded.Context, addr string, g statemachine.Guest, g
 	}
 
 	// All proven; the password session has done its one job per cycle. The new
-	// Guest retains the keyed config (Signer + pinned HostKeys) so Redial and
-	// HostKeys work against the hardened session.
+	// Guest retains the keyed config (Signer + pinned HostKeys) because later
+	// connections to the hardened guest need it.
 	_ = pg.c.Close()
 	return &Guest{c: c, addr: addr, cfg: cfg, interval: d.interval(), goos: goos}, nil
 }
@@ -433,19 +432,17 @@ func (g *Guest) StopRunner(ctx bounded.Context) error {
 }
 
 // InstallAuthorizedKey appends one authorized_keys line and proves it landed.
-// line must be a server-canonicalized "type base64" form. A
-// session-open failure (the command provably never reached the guest) is
-// translated to statemachine.ErrGuestUnreachable; everything past session-open
-// stays ambiguous.
+// line must be a server-canonicalized "type base64" form. It returns
+// statemachine.ErrGuestUnreachable when it can't connect to the guest. After
+// any other error, the key may be in the guest.
 func (g *Guest) InstallAuthorizedKey(ctx bounded.Context, line string) error {
 	// Dial a fresh, short-lived connection for the install — never the
 	// supervision client g.c. During a mid-job injection g.c carries the live
 	// runner Proc, and newSession sets a deadline on the SHARED net.Conn, which
 	// would fire on the runner's idle read and tear the job's connection down
 	// (worst in the stuck-job case this feature targets). A separate conn keeps
-	// the install's deadline on its own socket. Same per-cycle credentials and
-	// host pins (g.cfg) the Rotate/Redial reconnects already use; a dial failure
-	// is "provably never reached the guest" → ErrGuestUnreachable.
+	// the install's deadline on its own socket. The new connection uses
+	// the same per-cycle credentials and host pins (g.cfg) as g.c.
 	c, err := sshx.WaitFor(ctx, g.addr, g.cfg, g.interval)
 	if err != nil {
 		return fmt.Errorf("installing debug key: %w: %w", statemachine.ErrGuestUnreachable, err)
@@ -476,9 +473,6 @@ func (g *Guest) InstallAuthorizedKey(ctx bounded.Context, line string) error {
 		out, code, err = c.Output(ctx, script)
 	}
 	if err != nil {
-		if errors.Is(err, sshx.ErrSessionOpen) {
-			return fmt.Errorf("installing debug key: %w: %w", statemachine.ErrGuestUnreachable, err)
-		}
 		return fmt.Errorf("installing debug key: %w", err)
 	}
 	if code != 0 {
@@ -504,20 +498,6 @@ func (g *Guest) HostKeys() []string {
 		out = append(out, host+" "+line)
 	}
 	return out
-}
-
-// Redial re-establishes the session after a transport death (a guest reboot
-// mid-DEBUG), reusing the retained config (Signer + pinned host
-// keys). NEVER called during JOB (decision 18). The old client is best-effort
-// closed; on success the client is swapped.
-func (g *Guest) Redial(ctx bounded.Context) error {
-	c, err := sshx.WaitFor(ctx, g.addr, g.cfg, g.interval)
-	if err != nil {
-		return fmt.Errorf("redial: %w", err)
-	}
-	_ = g.c.Close()
-	g.c = c
-	return nil
 }
 
 func (g *Guest) Close() error { return g.c.Close() }

@@ -448,9 +448,9 @@ func (c *ctl) debug(ctx context.Context, slot, pubkeyFile string, hold time.Dura
 	}
 
 	// The client deadline MUST outlast the daemon's handler wait, which is
-	// config-derived (reconcile_interval + secure_ssh). A hardcoded value
-	// shorter than it makes the daemon outlive the client: the operator is told
-	// "nothing injected" while the FSM installs the key. Read the daemon's own
+	// config-derived (reconcile_interval + secure_ssh). With a shorter deadline,
+	// runnyctl could give up before the daemon replies, and the operator
+	// wouldn't learn whether the key was installed. Read the daemon's own
 	// computed wait from GetStatus and add slack.
 	st, err := c.client.GetStatus(ctx, &runnyv1.GetStatusRequest{})
 	if err != nil {

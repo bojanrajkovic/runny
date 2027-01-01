@@ -123,12 +123,8 @@ func (m *metricsConsumer) emit(e obs.Event) {
 			return
 		}
 		outcome := attribute.String("outcome", string(e.Job.Outcome))
-		// The job demonstrably ran even when its start was never seen: count
-		// unconditionally, record a duration only when one was stamped.
 		m.jobCount.Add(ctx, 1, metric.WithAttributes(pool, slot, outcome))
-		if e.Job.Duration > 0 {
-			m.jobDuration.Record(ctx, e.Job.Duration.Seconds(), metric.WithAttributes(pool, outcome))
-		}
+		m.jobDuration.Record(ctx, e.Job.Duration.Seconds(), metric.WithAttributes(pool, outcome))
 
 	case obs.KindActionEnded:
 		if e.Action == nil {

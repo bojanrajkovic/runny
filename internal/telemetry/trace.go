@@ -469,13 +469,11 @@ func (a *traceAssembler) jobStarted(e obs.Event) {
 	})
 }
 
-// jobEnded adds only what StepLeft doesn't carry: the job's operator-key
-// audit. It lands on the root, not the JOB step span — a cycle has at most
-// one job, the root is where "did this cycle's job run with a credential
-// installed" is queried, and the root outlives any step-event ordering
-// (a replayed journal from a daemon that emitted JobEnded after StepLeft
-// still attaches it). The event's Outcome duplicates the step's own and is
-// deliberately not re-attached.
+// jobEnded copies the operator-key fingerprints from the event to the root span.
+// They go on the root span, not the JOB step span, because operators query the
+// root span to find cycles whose job ran with a key installed. A cycle has at
+// most one job, so the root span needs only one list. jobEnded leaves out the
+// event's Outcome because the JOB step span already has it.
 func (a *traceAssembler) jobEnded(e obs.Event) {
 	if e.Job == nil || len(e.Job.OperatorKeys) == 0 {
 		return

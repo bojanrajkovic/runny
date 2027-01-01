@@ -109,10 +109,9 @@ func (m *metricsConsumer) emit(e obs.Event) {
 
 	switch e.Kind {
 	case obs.KindStepLeft:
-		// A zero Duration (a stray or legacy event) skips the histogram —
-		// the same no-fabricated-duration rule the entered-lookup miss used
-		// to produce.
-		if e.StepInfo != nil && e.StepInfo.Duration > 0 {
+		// Record every duration, because the state machine sets Duration on
+		// every StepLeft event.
+		if e.StepInfo != nil {
 			m.stepDuration.Record(ctx, e.StepInfo.Duration.Seconds(), metric.WithAttributes(
 				pool, attribute.String("step", e.Step),
 				attribute.String("outcome", string(e.StepInfo.Outcome)),

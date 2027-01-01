@@ -83,7 +83,9 @@ Guests don't survive a daemon restart, so the daemon drains before it restarts. 
 
 The daemon drains for a config reload, for an upgrade on macOS, and when a guest won't stop. If you stop the service instead, [running jobs end immediately](../deploy.md#stopping-or-restarting-the-daemon).
 
-Before it exits, the daemon checks the config file again. If the new process would reject the file, the daemon stays up with its slots paused, and `runnyctl status` says why. It checks again every 30 seconds, so fixing the file is enough.
+Before it exits, the daemon checks the config file again. If the new process would reject the file, the daemon stays up with its slots paused, and `runnyctl status` says why.
+
+Throughout the drain, the daemon checks the slots every 30 seconds and whenever a slot's status changes. At each check, the daemon sends a recycle to every slot that hasn't paused. It repeats the recycle because a slot drops one when its command queue is full. Once every slot has paused, the daemon also checks the config file each time. If you fix the file, the daemon exits at the next check.
 
 ### Confirming a reload
 

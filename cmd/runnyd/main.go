@@ -362,22 +362,16 @@ func run(parent context.Context) error {
 	srv.HomeDir = dir
 	srv.IsSystemDaemon = isSystemDaemon
 
-	// Drain coordination: the wedge escalation (a guest that survives
-	// force-stop can only be reclaimed by process exit) and the config reload
-	// share one drainer. It drives every slot to a
-	// stable state (wedged, or paused in BACKOFF — running jobs finish
-	// first), then exits for a launchd cold start.
+	// A wedged guest and a config reload share one drainer. Only ending the
+	// process can free a guest that survives force-stop, and only a new process
+	// loads a new config.
 	d := &drainer{
 		log:  logger,
+		ctx:  ctx,
 		stop: stop,
-		// The local exit gate, shared by both causes: before handing the
-		// process to launchd, prove the on-disk config still parses — the
-		// respawn loads it whether the drain was for a wedge or a reload,
-		// and holding a drained-but-serving daemon beats a crash-looping
-		// socketless one. Local file I/O only: no network work at the exit
-		// seam (a refusal there would have no good answer).
-		exitGate: func(acceptedSHA string) (bool, string) {
-			return exitConfigVerdict(logger, configPath, prefix, acceptedSHA)
+		wake: make(chan struct{}, 1),
+		exitCheck: func() (bool, string) {
+			return exitConfigVerdict(configPath, prefix)
 		},
 	}
 	for _, s := range slots {
@@ -525,20 +519,15 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 	if reason != "" {
 		drainReason += ": " + reason
 	}
-	startedDrain := d.Start(drainReason, sha)
+	startedDrain := d.Start(drainReason)
 	if !startedDrain {
-		// A drain was already active (wedge, or an earlier reload): the
-		// first reason wins on the status surface, but the supplied
-		// reason stays durable in the log — the audit trail never loses
-		// it. Supersede the prior cause's accepted hash with this
-		// freshly-validated file, so the exit gate's "changed during the
-		// drain" comparison is against what was actually vetted (a wedge
-		// records ""; an earlier reload records its own, now stale).
-		d.UpdateAcceptedSHA(sha)
+		// The status shows only the first drain's reason, so log the new reason here.
 		logger.Info("reload requested while already draining; supplied reason recorded here",
 			"reason", reason, "draining", d.Reason())
 	}
-	d.recheck() // unblocks a held exit gate when the operator just fixed the file
+	// The config just passed its checks. If a bad config was keeping the daemon up,
+	// let the daemon exit now.
+	d.recheck()
 	return socket.ReloadResult{
 		Accepted:            true,
 		StartedDrain:        startedDrain,

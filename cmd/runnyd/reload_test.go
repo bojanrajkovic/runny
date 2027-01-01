@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -204,7 +203,7 @@ func TestCheckDiskHeadroomImageAware(t *testing.T) {
 // a drain.
 func TestReloadRefusesUnparseableConfig(t *testing.T) {
 	configPath := writeTestConfigFile(t, []byte("pools: [\n"))
-	d, _, _ := newTestDrainer(&stubSlot{st: jobSt})
+	d, _, _ := newTestDrainer(t, &stubSlot{st: jobSt})
 	var mu sync.Mutex
 	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, "host-00112233", d, nil, "test", "")
 	if res.Accepted || len(res.FailedChecks) != 1 || res.FailedChecks[0].Name != "config-parse" {
@@ -216,15 +215,9 @@ func TestReloadRefusesUnparseableConfig(t *testing.T) {
 }
 
 func TestExitConfigVerdict(t *testing.T) {
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
 	prefix := home.WorstCasePrefix()
 
 	validPath := writeTestConfigFile(t, validConfigYAML(t, 1, "exit"))
-	_, validSHA, err := home.LoadConfigSHA(validPath)
-	if err != nil {
-		t.Fatalf("valid config did not load: %v", err)
-	}
 	badKeyPath := writeTestConfigFile(t, []byte(`pools:
   - name: mac
     os: linux
@@ -238,33 +231,19 @@ func TestExitConfigVerdict(t *testing.T) {
 `))
 	unparseablePath := writeTestConfigFile(t, []byte("pools: [\n"))
 
-	const changed = "config changed during the drain"
-	t.Run("an unchanged config lets the daemon exit", func(t *testing.T) {
-		logs.Reset()
-		if ok, d := exitConfigVerdict(log, validPath, prefix, validSHA); !ok {
+	t.Run("a valid config lets the daemon exit", func(t *testing.T) {
+		if ok, d := exitConfigVerdict(validPath, prefix); !ok {
 			t.Errorf("got ok=false detail=%q, want ok", d)
-		}
-		if strings.Contains(logs.String(), changed) {
-			t.Errorf("logged a change for an unchanged file:\n%s", logs.String())
-		}
-	})
-	t.Run("a changed but valid config lets the daemon exit, and the check logs a warning", func(t *testing.T) {
-		logs.Reset()
-		if ok, d := exitConfigVerdict(log, validPath, prefix, "stalesha"); !ok {
-			t.Errorf("got ok=false detail=%q, want ok", d)
-		}
-		if !strings.Contains(logs.String(), changed) {
-			t.Errorf("want a warning about the change, got logs:\n%s", logs.String())
 		}
 	})
 	t.Run("a missing GitHub App key keeps the daemon up", func(t *testing.T) {
-		ok, d := exitConfigVerdict(log, badKeyPath, prefix, "")
+		ok, d := exitConfigVerdict(badKeyPath, prefix)
 		if ok || !strings.Contains(d, "github-client") {
 			t.Errorf("got ok=%v detail=%q, want a github-client failure", ok, d)
 		}
 	})
 	t.Run("a config that doesn't parse keeps the daemon up", func(t *testing.T) {
-		ok, d := exitConfigVerdict(log, unparseablePath, prefix, "")
+		ok, d := exitConfigVerdict(unparseablePath, prefix)
 		if ok || !strings.Contains(d, "no longer parses") {
 			t.Errorf("got ok=%v detail=%q, want a parse failure", ok, d)
 		}

@@ -75,12 +75,6 @@ func (e *Ensurer) Ensure(ctx context.Context, report func(string), onDigestResol
 		if err != nil {
 			return "", "", "", fmt.Errorf("ensuring runner tarball: %w", err)
 		}
-		// Reserve the tarball until Ensure returns: after ensureRunnerTarball
-		// the semaphore is released but the FSM hasn't published RunnerVersion
-		// yet. Without this, on-demand prune can delete the tarball during the
-		// image pull that follows, causing CLONE to fail.
-		tarballReserved.Store(runnerVersion, struct{}{})
-		defer tarballReserved.Delete(runnerVersion)
 	}
 
 	resolve := e.resolve
@@ -341,31 +335,6 @@ var vhdxConvertLocks sync.Map // bundle dir -> chan struct{} (capacity-1 semapho
 // conversion behavior is internal/vhdx's test suite's job, not duplicated
 // here.
 var prepareBundleDiskFn = prepareBundleDisk
-
-// tarballReserved tracks tarballs that Ensure() has resolved and downloaded
-// but whose RunnerVersion has not yet been published to slot status (the FSM
-// sets it only after Ensure returns). Ensure() stores the filename right after
-// ensureRunnerTarball returns and defers a delete so the reservation covers
-// the full image-resolve/pull window that follows the download.
-var tarballReserved sync.Map // filename -> struct{}
-
-// ProtectActiveTarballs adds the asset filename of every tarball that is
-// either being downloaded (tarballLocks) or has been resolved but not yet
-// published to slot status (tarballReserved) to protect. PruneFn calls this
-// so that a tarball in use by an ENSURE_IMAGE slot — at any point from first
-// download through slot-status publication — is never deleted.
-func ProtectActiveTarballs(protect map[string]bool) {
-	tarballLocks.Range(func(k, v any) bool {
-		if len(v.(chan struct{})) > 0 {
-			protect[k.(string)] = true
-		}
-		return true
-	})
-	tarballReserved.Range(func(k, _ any) bool {
-		protect[k.(string)] = true
-		return true
-	})
-}
 
 // ensureRunnerTarball makes sure the service-current actions-runner tarball
 // sits in e.Home.RunnerCacheDir() (the virtiofs share). Returns the tarball

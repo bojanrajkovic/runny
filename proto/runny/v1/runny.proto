@@ -509,7 +509,7 @@ message ReclaimItem {
   int64 bytes = 2;
   // "runner-tarball" | "image-bundle"
   string kind = 3;
-  // "superseded" | "removed pool" | "dead .partial"
+  // "superseded" | "removed pool"
   string reason = 4;
   // Human-readable display: "<ref> @ sha256:<short-hex>" (image bundle) or
   // the asset filename (runner tarball).

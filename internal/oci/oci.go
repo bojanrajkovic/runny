@@ -355,17 +355,6 @@ func (c *Client) pull(ctx context.Context, ref Ref, destDir string) (string, err
 // Never deleted; bounded by the number of distinct images.
 var pullLocks sync.Map // destDir -> chan struct{} (capacity-1 semaphore)
 
-// PullInProgress reports whether a PullTo call for destDir is currently in
-// flight. The prune planner uses this to distinguish a live .partial-* temp
-// dir (skip it) from an orphan left by a prior crash (safe to delete).
-func PullInProgress(destDir string) bool {
-	semAny, ok := pullLocks.Load(destDir)
-	if !ok {
-		return false
-	}
-	return len(semAny.(chan struct{})) > 0
-}
-
 // AcquireSlot serializes concurrent callers on the per-key capacity-1
 // semaphore in locks (creating it on first use), returning a release func
 // that MUST be called (defer it) to free the slot. An uncontended caller

@@ -251,76 +251,6 @@ func TestReferencedBundleDirs(t *testing.T) {
 	})
 }
 
-// TestPlanRunnerCachePrunePartialIsReaped: an idle .partial temp is planned.
-func TestPlanRunnerCachePrunePartialIsReaped(t *testing.T) {
-	dir := t.TempDir()
-	partial := "actions-runner-osx-arm64-2.321.0.tar.gz.partial"
-	if err := os.WriteFile(filepath.Join(dir, partial), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	items, err := PlanRunnerCachePrune(dir, 2, nil)
-	if err != nil {
-		t.Fatalf("PlanRunnerCachePrune: %v", err)
-	}
-	if len(items) != 1 || filepath.Base(items[0].Path) != partial {
-		t.Errorf("expected plan to contain the .partial file; got %v", items)
-	}
-	if items[0].Reason != "dead .partial" {
-		t.Errorf("item reason = %s, want dead .partial", items[0].Reason)
-	}
-}
-
-// TestPlanRunnerCachePruneSkipsActivePartial: a .partial file whose semaphore
-// is currently held (download in flight) must not be planned for deletion.
-func TestPlanRunnerCachePruneSkipsActivePartial(t *testing.T) {
-	dir := t.TempDir()
-	base := "actions-runner-osx-arm64-2.321.0.tar.gz"
-	partial := base + ".partial"
-	if err := os.WriteFile(filepath.Join(dir, partial), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Simulate an active download: entry exists AND semaphore is held.
-	sem := make(chan struct{}, 1)
-	sem <- struct{}{} // hold it
-	tarballLocks.Store(base, sem)
-	t.Cleanup(func() { <-sem; tarballLocks.Delete(base) })
-
-	items, err := PlanRunnerCachePrune(dir, 2, nil)
-	if err != nil {
-		t.Fatalf("PlanRunnerCachePrune: %v", err)
-	}
-	if len(items) != 0 {
-		t.Errorf("expected 0 items (active download protected); got %v", items)
-	}
-}
-
-// TestPlanRunnerCachePrunePlansReleasedPartial: a .partial file whose map
-// entry exists but whose semaphore is NOT held (download finished or failed)
-// must be planned for deletion — the entry check must not act as a permanent skip.
-func TestPlanRunnerCachePrunePlansReleasedPartial(t *testing.T) {
-	dir := t.TempDir()
-	base := "actions-runner-osx-arm64-2.321.0.tar.gz"
-	partial := base + ".partial"
-	if err := os.WriteFile(filepath.Join(dir, partial), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Entry exists (from a prior download) but semaphore is empty (released).
-	sem := make(chan struct{}, 1)
-	tarballLocks.Store(base, sem)
-	t.Cleanup(func() { tarballLocks.Delete(base) })
-
-	items, err := PlanRunnerCachePrune(dir, 2, nil)
-	if err != nil {
-		t.Fatalf("PlanRunnerCachePrune: %v", err)
-	}
-	if len(items) != 1 {
-		t.Errorf("expected 1 item (stale .partial should be planned); got %v", items)
-	}
-}
-
 // TestPruneRunnerCacheBackwardCompat: existing cold-start call still works
 // (PruneRunnerCache = PlanRunnerCachePrune + ApplyPrune).
 func TestPruneRunnerCacheBackwardCompat(t *testing.T) {
@@ -344,68 +274,56 @@ func TestPruneRunnerCacheBackwardCompat(t *testing.T) {
 	}
 }
 
-// TestPlanImageBundlePruneOrphanedPartialIsPlanned: a .partial-* dir with no
-// active pullLock is an orphan from a prior crash and must appear in the plan
-// with reason "dead .partial".
-func TestPlanImageBundlePruneOrphanedPartialIsPlanned(t *testing.T) {
+// TestPlanImageBundlePruneSkipsPartialPulls: a partial pull may still be in
+// progress, so the plan must skip it, even when no pool uses the image.
+func TestPlanImageBundlePruneSkipsPartialPulls(t *testing.T) {
 	imagesDir := t.TempDir()
-	ref := "ghcr.io_foo_bar"
-	refDir := filepath.Join(imagesDir, ref)
-	if err := os.MkdirAll(refDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	partialDir := filepath.Join(refDir, "sha256-abc123def456.partial-xy9z")
-	if err := os.MkdirAll(partialDir, 0o700); err != nil {
+	partial := filepath.Join(imagesDir, "ghcr.io_foo_bar", "sha256-abc123def456.partial-xy9z")
+	if err := os.MkdirAll(partial, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	configuredRefs := map[string]string{ref: "ghcr.io/foo/bar:latest"}
-	items, _, err := PlanImageBundlePrune(imagesDir, nil, nil, configuredRefs, nil)
+	items, _, err := PlanImageBundlePrune(imagesDir, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("PlanImageBundlePrune: %v", err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("expected 1 item, got %d: %v", len(items), items)
-	}
-	if items[0].Path != partialDir {
-		t.Errorf("item path = %s, want %s", items[0].Path, partialDir)
-	}
-	if items[0].Reason != "dead .partial" {
-		t.Errorf("item reason = %q, want \"dead .partial\"", items[0].Reason)
+	if len(items) != 0 {
+		t.Errorf("expected the plan to skip the partial pull; got %v", items)
 	}
 }
 
-// TestProtectActiveTarballs: covers both protection paths — tarballLocks
-// (active download) and tarballReserved (post-download, pre-status window).
-func TestProtectActiveTarballs(t *testing.T) {
-	assetName := "actions-runner-osx-arm64-2.321.0.tar.gz"
-
-	// tarballLocks path: idle semaphore → not protected; held → protected.
-	sem := make(chan struct{}, 1)
-	tarballLocks.Store(assetName, sem)
-	t.Cleanup(func() { tarballLocks.Delete(assetName) })
-
-	protect := map[string]bool{}
-	ProtectActiveTarballs(protect)
-	if protect[assetName] {
-		t.Fatal("idle semaphore: ProtectActiveTarballs should not protect")
+// TestDeletePartialDownloads: DeletePartialDownloads deletes partial tarballs and
+// partial image pulls, and keeps finished tarballs and bundles.
+func TestDeletePartialDownloads(t *testing.T) {
+	cacheDir, imagesDir := t.TempDir(), t.TempDir()
+	tarball := filepath.Join(cacheDir, "actions-runner-osx-arm64-2.321.0.tar.gz")
+	partialTarball := filepath.Join(cacheDir, "actions-runner-osx-arm64-2.322.0.tar.gz.partial")
+	bundle := filepath.Join(imagesDir, "ghcr.io_foo_bar", "sha256-11223344")
+	partialPull := filepath.Join(imagesDir, "ghcr.io_foo_bar", "sha256-aabbccdd.partial-1234")
+	for _, d := range []string{bundle, partialPull} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{tarball, partialTarball, filepath.Join(bundle, "disk.img"), filepath.Join(partialPull, "disk.img")} {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	sem <- struct{}{} // simulate active download
-	protect = map[string]bool{}
-	ProtectActiveTarballs(protect)
-	<-sem
-	if !protect[assetName] {
-		t.Fatalf("held semaphore: ProtectActiveTarballs missed %s", assetName)
+	if err := DeletePartialDownloads(cacheDir, imagesDir); err != nil {
+		t.Fatalf("DeletePartialDownloads: %v", err)
 	}
 
-	// tarballReserved path: entry present → protected regardless of semaphore.
-	tarballReserved.Store(assetName, struct{}{})
-	t.Cleanup(func() { tarballReserved.Delete(assetName) })
-	protect = map[string]bool{}
-	ProtectActiveTarballs(protect)
-	if !protect[assetName] {
-		t.Fatalf("tarballReserved: ProtectActiveTarballs missed %s", assetName)
+	for _, p := range []string{tarball, filepath.Join(bundle, "disk.img")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("finished download was deleted: %v", err)
+		}
+	}
+	for _, p := range []string{partialTarball, partialPull} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still exists after DeletePartialDownloads (stat error: %v)", p, err)
+		}
 	}
 }
 

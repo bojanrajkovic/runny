@@ -18,7 +18,7 @@ type PlanItem struct {
 	Path   string
 	Bytes  int64
 	Kind   string // "runner-tarball" | "image-bundle"
-	Reason string // "superseded" | "removed pool" | "dead .partial"
+	Reason string // "superseded" | "removed pool"
 	Label  string // human-readable: "<ref> @ sha256:<short-hex>" or filename
 }
 
@@ -29,7 +29,8 @@ type tarball struct{ name, version string }
 // cacheDir: the same flavour-grouped sort as PruneRunnerCache, minus any
 // filename in protect (the live slot's RunnerVersion, which must be kept
 // regardless of rank). A nil protect set behaves like an empty one.
-// .partial temps are always planned for deletion (dead download).
+// PlanRunnerCachePrune skips partial downloads because they may still be in
+// progress. DeletePartialDownloads deletes them at the next startup.
 func PlanRunnerCachePrune(cacheDir string, keep int, protect map[string]bool) ([]PlanItem, error) {
 	if keep < 1 {
 		return nil, nil
@@ -47,23 +48,7 @@ func PlanRunnerCachePrune(cacheDir string, keep int, protect map[string]bool) ([
 
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() {
-			continue
-		}
-		if strings.HasSuffix(name, ".partial") {
-			// Skip only if the semaphore is currently held (download in
-			// flight). A map entry without a held semaphore means the download
-			// finished (or failed) and the .partial is now a dead orphan.
-			if val, ok := tarballLocks.Load(strings.TrimSuffix(name, ".partial")); ok && len(val.(chan struct{})) > 0 {
-				continue
-			}
-			items = append(items, PlanItem{
-				Path:   filepath.Join(cacheDir, name),
-				Bytes:  diskBytes(filepath.Join(cacheDir, name)),
-				Kind:   "runner-tarball",
-				Reason: "dead .partial",
-				Label:  name,
-			})
+		if e.IsDir() || isPartialTarball(e) {
 			continue
 		}
 		parts := strings.Split(name, "-")
@@ -117,6 +102,7 @@ func PlanRunnerCachePrune(cacheDir string, keep int, protect map[string]bool) ([
 // value is one human-readable line per bundle excluded for that reason —
 // "no silent skips": a referenced bundle never enters items (ApplyPrune
 // would delete anything there), but its exclusion is still visible.
+// PlanImageBundlePrune skips partial pulls because they may still be in progress.
 func PlanImageBundlePrune(imagesDir string, keepPaths, protectRefDirNames map[string]bool, configuredRefs map[string]string, referenced map[string]bool) ([]PlanItem, []string, error) {
 	refEntries, err := os.ReadDir(imagesDir)
 	if err != nil {
@@ -152,28 +138,11 @@ func PlanImageBundlePrune(imagesDir string, keepPaths, protectRefDirNames map[st
 			continue
 		}
 		for _, bundleEntry := range bundleEntries {
-			if !bundleEntry.IsDir() {
+			if !bundleEntry.IsDir() || isPartialPull(bundleEntry) {
 				continue
 			}
 			name := bundleEntry.Name()
 			bundlePath := filepath.Join(refDirPath, name)
-
-			// OCI pull temp dirs are named "<digest>.partial-<random>". A live
-			// pull owns the dir; an orphan from a prior crash is safe to remove.
-			if idx := strings.Index(name, ".partial-"); idx >= 0 {
-				destDir := filepath.Join(refDirPath, name[:idx])
-				if oci.PullInProgress(destDir) {
-					continue // live pull; leave it alone
-				}
-				items = append(items, PlanItem{
-					Path:   bundlePath,
-					Bytes:  dirSize(bundlePath),
-					Kind:   "image-bundle",
-					Reason: "dead .partial",
-					Label:  displayRef + " @ " + name,
-				})
-				continue
-			}
 
 			if keepPaths[bundlePath] {
 				continue
@@ -301,7 +270,56 @@ func PruneRunnerCache(cacheDir string, keep int) error {
 	return err
 }
 
+// DeletePartialDownloads deletes every partial runner tarball in cacheDir and
+// every partial image pull in imagesDir. Call it only at startup, before any
+// slot starts, because it also deletes downloads that are in progress. If one
+// deletion fails, it still attempts the rest and returns the joined errors.
+func DeletePartialDownloads(cacheDir, imagesDir string) error {
+	errs := []error{deleteMatching(cacheDir, isPartialTarball)}
+	refEntries, err := os.ReadDir(imagesDir)
+	if err != nil && !os.IsNotExist(err) {
+		errs = append(errs, err)
+	}
+	for _, refEntry := range refEntries {
+		if refEntry.IsDir() {
+			errs = append(errs, deleteMatching(filepath.Join(imagesDir, refEntry.Name()), isPartialPull))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // ---- helpers -----------------------------------------------------------------
+
+// isPartialTarball matches the "<asset>.partial" file that downloadTarball
+// writes before it renames the finished tarball into place.
+func isPartialTarball(e fs.DirEntry) bool {
+	return !e.IsDir() && strings.HasSuffix(e.Name(), ".partial")
+}
+
+// isPartialPull matches the "<digest>.partial-<random>" folder that oci.PullTo
+// downloads into before it renames the finished bundle into place.
+func isPartialPull(e fs.DirEntry) bool {
+	return e.IsDir() && strings.Contains(e.Name(), ".partial-")
+}
+
+// deleteMatching deletes each top-level entry in dir for which match returns
+// true. If dir doesn't exist, it returns nil.
+func deleteMatching(dir string, match func(fs.DirEntry) bool) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		if match(e) {
+			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
 
 func dirSize(path string) int64 {
 	var total int64

@@ -78,7 +78,7 @@ type PruneItem struct {
 	Path   string
 	Bytes  int64
 	Kind   string // "runner-tarball" | "image-bundle"
-	Reason string // "superseded" | "removed pool" | "dead .partial"
+	Reason string // "superseded" | "removed pool"
 	Label  string
 }
 

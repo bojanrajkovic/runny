@@ -62,7 +62,7 @@ runny is built so that a slot never fails silently and never gets stuck. When a 
 
 - **Every failure ends in teardown.** If the cycle failed after runnyd connected over SSH, teardown first copies the runner's logs out of the guest. It then asks the guest to stop, forces it if that doesn't work, and deletes the guest's disk.
 - **If a guest won't stop, the daemon restarts.** The slot shows `WEDGED!` and starts no more guests. The other slots finish their jobs, then the daemon exits, and launchd or the Windows Service Control Manager starts it again. [ADR-0012](../architecture-decisions/0012-wedged-guest-escalation.md) explains why.
-- **A restart starts over.** The new daemon deletes leftover guests, disks, and GitHub registrations, then starts new cycles. Slots that you paused start running again.
+- **A restart starts over.** The new daemon deletes leftover guests, disks, partial downloads, and GitHub registrations, then starts new cycles. Slots that you paused start running again.
 - **The daemon starts even if GitHub or the registry is down.** The slots fail and retry, and `runnyctl why` shows the cause. Startup fails only on problems that a retry can't fix, such as a config that doesn't parse. [ADR-0014](../architecture-decisions/0014-config-reload-drain-and-respawn.md) lists them.
 - **Losing contact with GitHub isn't a guest failure.** An idle runner stays up while the GitHub API is unreachable. If GitHub responds that the runner's registration is gone, runny replaces the guest.
 - **Every cycle leaves a record.** runnyd writes the cycle's states and errors to `cycle.json`, and `runnyctl why` displays them. A slot that keeps failing shows its failure count, and waits longer after each failure.

@@ -2605,6 +2605,46 @@ func TestMidJobPlainRecycleDisarmsImmediately(t *testing.T) {
 	h.waitState(t, StateTeardown)
 }
 
+// When a plain recycle disarms a hold and the operator then runs debug again
+// with the same key, the slot holds the guest when the job ends.
+func TestMidJobDebugAfterDisarmHoldsGuest(t *testing.T) {
+	h := newHarness(t, func(c *home.Config) {
+		c.Limits.MaxJobDuration = home.Duration(10 * time.Second)
+	})
+	h.images.maxCalls = 1
+	cancel := h.start(t)
+	defer cancel()
+	h.waitState(t, StateProvision)
+	h.proc.say("Listening for Jobs")
+	h.waitState(t, StateListening)
+	h.proc.say("Running job: build")
+	h.waitState(t, StateJob)
+	if r := h.debugCmd(t, nil); r.Err != nil {
+		t.Fatalf("first debug: %v", r.Err)
+	}
+
+	h.slot.Command(Command{Kind: CmdRecycle, Reason: "no force"})
+	deadline := time.After(2 * time.Second)
+	for h.slot.Status().DebugHoldArmed {
+		select {
+		case <-deadline:
+			t.Fatal("DebugHoldArmed still set after a plain recycle")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if r := h.debugCmd(t, nil); r.Err != nil || !r.Armed {
+		t.Fatalf("second debug = %+v, want an armed reply", r)
+	}
+	if h.guest.installs() != 1 {
+		t.Errorf("InstallAuthorizedKey called %d times, want 1", h.guest.installs())
+	}
+
+	h.proc.say("Job build completed with result: Succeeded")
+	h.proc.exit(0)
+	h.waitState(t, StateDebug)
+}
+
 func TestMidJobCancelJobKillsJob(t *testing.T) {
 	h := newHarness(t, func(c *home.Config) {
 		c.Limits.MaxJobDuration = home.Duration(10 * time.Second)

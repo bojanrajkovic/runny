@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bojanrajkovic/runny/internal/statemachine"
@@ -55,13 +56,26 @@ func (s *stubSlot) commands() []statemachine.Command {
 }
 
 var (
-	stableSt = statemachine.Status{Paused: true, State: statemachine.StateBackoff}
-	jobSt    = statemachine.Status{State: statemachine.StateJob}
-	wedgedSt = statemachine.Status{Wedged: true, State: statemachine.StateTeardown}
+	stableSt    = statemachine.Status{Paused: true, State: statemachine.StateBackoff}
+	listeningSt = statemachine.Status{State: statemachine.StateListening}
+	jobSt       = statemachine.Status{State: statemachine.StateJob}
+	wedgedSt    = statemachine.Status{Wedged: true, State: statemachine.StateTeardown}
 )
 
-// newTestDrainer wires a drainer over stubs with a counting stop.
-func newTestDrainer(slots ...*stubSlot) (*drainer, *atomic.Int32, chan struct{}) {
+const (
+	reloadReason = "config reload (rpc): test"
+	wedgeReason  = "wedged guest: a VM survived force-stop (see the slot's cycle record)"
+)
+
+// newTestDrainer returns a drainer over stubs, a counter of calls to stop, and a
+// channel that closes on the first call.
+//
+// A test that starts a drain must run in a synctest bubble. There, synctest.Wait
+// returns once the drain goroutine is waiting, and the fake clock moves only when
+// the test itself waits. If a drain is still running when the test ends, canceling
+// the test's context stops it.
+func newTestDrainer(t *testing.T, slots ...*stubSlot) (*drainer, *atomic.Int32, chan struct{}) {
+	t.Helper()
 	ds := make([]drainSlot, len(slots))
 	for i, s := range slots {
 		ds[i] = s
@@ -70,332 +84,243 @@ func newTestDrainer(slots ...*stubSlot) (*drainer, *atomic.Int32, chan struct{})
 	stopped := make(chan struct{})
 	d := &drainer{
 		slots: ds,
-		log:   slog.Default(),
+		log:   slog.New(slog.DiscardHandler),
+		ctx:   t.Context(),
 		stop: func() {
 			if stops.Add(1) == 1 {
 				close(stopped)
 			}
 		},
+		wake: make(chan struct{}, 1),
 	}
 	return d, &stops, stopped
 }
 
-func waitStopped(t *testing.T, stopped chan struct{}) {
+// assertStops lets the drain goroutine finish its current pass, then checks how
+// many times the drainer has called stop.
+func assertStops(t *testing.T, stops *atomic.Int32, want int32) {
 	t.Helper()
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("drainer did not stop in time")
+	synctest.Wait()
+	if n := stops.Load(); n != want {
+		t.Fatalf("the drainer called stop %d time(s), want %d", n, want)
 	}
 }
 
-func assertNotStopped(t *testing.T, stops *atomic.Int32) {
+func assertOneRecycle(t *testing.T, s *stubSlot) {
 	t.Helper()
-	time.Sleep(50 * time.Millisecond) // let any stray tryExit goroutine run
-	if n := stops.Load(); n != 0 {
-		t.Fatalf("stop() called %d time(s), want 0", n)
+	cmds := s.commands()
+	if len(cmds) != 1 || cmds[0].Kind != statemachine.CmdRecycle {
+		t.Fatalf("the slot received %v, want one recycle", cmds)
+	}
+	if want := "draining for " + reloadReason; cmds[0].Reason != want {
+		t.Errorf("recycle reason = %q, want %q", cmds[0].Reason, want)
 	}
 }
 
-// waitFor polls cond until true or the deadline; the final report uses the
-// caller's own assertion for a useful message.
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-}
+func TestDrainerSettlesEverySlotAndStopsOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := &stubSlot{st: listeningSt}, &stubSlot{st: listeningSt}
+		d, stops, _ := newTestDrainer(t, a, b)
+		if !d.Start(reloadReason) {
+			t.Fatal("Start returned false with no drain active")
+		}
+		assertStops(t, stops, 0)
+		for _, s := range []*stubSlot{a, b} {
+			if !s.Status().Paused {
+				t.Error("the drain didn't pause a slot")
+			}
+			assertOneRecycle(t, s)
+		}
 
-func TestDrainerAllIdleConvergesAndStopsOnce(t *testing.T) {
-	a, b := &stubSlot{st: stableSt}, &stubSlot{st: stableSt}
-	d, stops, stopped := newTestDrainer(a, b)
-	if !d.Start("config reload (rpc): test", "sha") {
-		t.Fatal("Start returned false on a fresh drainer")
-	}
-	waitStopped(t, stopped)
-	time.Sleep(50 * time.Millisecond)
-	if n := stops.Load(); n != 1 {
-		t.Errorf("stop() called %d time(s), want exactly 1", n)
-	}
-	if !d.Exited() {
-		t.Error("Exited() = false after stop")
-	}
-	// Further status changes after exit are no-ops.
-	d.observe(stableSt)
-	time.Sleep(50 * time.Millisecond)
-	if n := stops.Load(); n != 1 {
-		t.Errorf("stop() called %d time(s) after post-exit observe, want 1", n)
-	}
+		a.setStatus(stableSt)
+		d.observe(stableSt)
+		assertStops(t, stops, 0)
+		b.setStatus(stableSt)
+		d.observe(stableSt)
+		assertStops(t, stops, 1)
+		if !d.Exited() {
+			t.Error("Exited() = false after the drainer called stop")
+		}
+
+		// Status changes still arrive while the daemon shuts down.
+		d.observe(stableSt)
+		assertStops(t, stops, 1)
+	})
 }
 
 func TestDrainerWaitsForJobSlot(t *testing.T) {
-	busy := &stubSlot{st: jobSt}
-	idle := &stubSlot{st: stableSt}
-	d, stops, stopped := newTestDrainer(busy, idle)
-	d.Start("config reload (rpc): test", "")
-	assertNotStopped(t, stops)
-	if !busy.Status().Paused {
-		t.Error("the drain didn't pause the busy slot")
-	}
-	if cmds := busy.commands(); len(cmds) != 1 || cmds[0].Kind != statemachine.CmdRecycle {
-		t.Errorf("busy slot received %v, want one recycle", cmds)
-	}
-	// The job finishes; the slot lands paused in BACKOFF and the status
-	// change re-evaluates convergence.
-	busy.setStatus(stableSt)
-	d.observe(stableSt)
-	waitStopped(t, stopped)
-}
-
-// The drainer listens to the slots that it pauses, so pausing one calls the
-// drainer again from inside its own loop. The loop must still end, with every
-// slot paused.
-func TestDrainerPausesSlotsItListensTo(t *testing.T) {
-	d, stops, _ := newTestDrainer()
-	for _, st := range []statemachine.State{statemachine.StateBackoff, statemachine.StateListening, statemachine.StateJob} {
-		s := statemachine.NewSlotForTest(string(st), statemachine.Status{State: st})
-		s.OnChange(d.observe)
-		d.slots = append(d.slots, s)
-	}
-	d.Start("config reload (rpc): test", "")
-	for _, s := range d.slots {
-		if st := s.Status(); !st.Paused {
-			t.Errorf("the slot in %s isn't paused", st.State)
+	synctest.Test(t, func(t *testing.T) {
+		busy, idle := &stubSlot{st: jobSt}, &stubSlot{st: stableSt}
+		d, stops, _ := newTestDrainer(t, busy, idle)
+		d.Start(reloadReason)
+		assertStops(t, stops, 0)
+		if !busy.Status().Paused {
+			t.Error("the drain didn't pause the busy slot")
 		}
-	}
-	assertNotStopped(t, stops)
+		assertOneRecycle(t, busy)
+
+		busy.setStatus(stableSt)
+		d.observe(stableSt)
+		assertStops(t, stops, 1)
+	})
 }
 
-// A slot whose command queue is full when the drain starts must still
-// converge: the drainer sends the recycle again on every status change.
+// The drainer listens to the slots that it pauses, so pausing one calls observe
+// on the drain's own goroutine. The drain must still pause every slot.
+func TestDrainerPausesSlotsItListensTo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, stops, _ := newTestDrainer(t)
+		for _, st := range []statemachine.State{statemachine.StateBackoff, statemachine.StateListening, statemachine.StateJob} {
+			s := statemachine.NewSlotForTest(string(st), statemachine.Status{State: st})
+			s.OnChange(d.observe)
+			d.slots = append(d.slots, s)
+		}
+		d.Start(reloadReason)
+		assertStops(t, stops, 0)
+		for _, s := range d.slots {
+			if st := s.Status(); !st.Paused {
+				t.Errorf("the slot in %s isn't paused", st.State)
+			}
+		}
+	})
+}
+
+// A slot drops a recycle when its command queue is full.
 func TestDrainerResendsDroppedRecycle(t *testing.T) {
-	flaky := &stubSlot{st: jobSt, drop: 2} // drops the recycles from Start and the first observe
-	d, _, stopped := newTestDrainer(flaky)
-	d.Start("config reload (rpc): test", "")
-	if got := flaky.commands(); len(got) != 0 {
-		t.Fatalf("expected the first sends to drop, got %v", got)
+	for _, tc := range []struct {
+		name   string
+		resend func(*drainer)
+	}{
+		{"on the next status change", func(d *drainer) { d.observe(jobSt) }},
+		{"on the retry interval", func(d *drainer) { <-time.After(d.retryEvery) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				full := &stubSlot{st: jobSt, drop: 1}
+				d, stops, _ := newTestDrainer(t, full)
+				d.retryEvery = time.Second
+				d.Start(reloadReason)
+				assertStops(t, stops, 0)
+				if got := full.commands(); len(got) != 0 {
+					t.Fatalf("the slot received %v, want no commands because it drops the first recycle", got)
+				}
+
+				tc.resend(d)
+				assertStops(t, stops, 0)
+				assertOneRecycle(t, full)
+			})
+		})
 	}
-	d.observe(jobSt)
-	d.observe(jobSt)
-	cmds := flaky.commands()
-	if len(cmds) != 1 || cmds[0].Kind != statemachine.CmdRecycle {
-		t.Fatalf("slot received %v, want one recycle", cmds)
-	}
-	if want := "draining for config reload (rpc): test"; cmds[0].Reason != want {
-		t.Errorf("recycle reason = %q, want %q", cmds[0].Reason, want)
-	}
-	flaky.setStatus(stableSt)
-	d.observe(stableSt)
-	waitStopped(t, stopped)
 }
 
 func TestDrainerStartFirstReasonWins(t *testing.T) {
-	d, _, stopped := newTestDrainer(&stubSlot{st: jobSt})
-	if !d.Start("wedged guest: a VM survived force-stop (see the slot's cycle record)", "") {
-		t.Fatal("first Start lost")
-	}
-	if d.Start("config reload (rpc): test", "sha") {
-		t.Error("second Start won over an active drain")
-	}
-	if got := d.Reason(); got != "wedged guest: a VM survived force-stop (see the slot's cycle record)" {
-		t.Errorf("Reason() = %q, want the first cause", got)
-	}
-	select {
-	case <-stopped:
-		t.Fatal("stopped with a JOB slot outstanding")
-	default:
+	synctest.Test(t, func(t *testing.T) {
+		d, _, _ := newTestDrainer(t, &stubSlot{st: jobSt})
+		if !d.Start(wedgeReason) {
+			t.Fatal("Start returned false with no drain active")
+		}
+		if d.Start(reloadReason) {
+			t.Error("a second Start returned true during a drain")
+		}
+		if got := d.Reason(); got != wedgeReason {
+			t.Errorf("Reason() = %q, want the first reason", got)
+		}
+	})
+}
+
+func TestDrainerWedgedStatusStartsDrainAndCountsAsSettled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		wedged, idle := &stubSlot{st: wedgedSt}, &stubSlot{st: stableSt}
+		d, stops, _ := newTestDrainer(t, wedged, idle)
+		d.observe(wedgedSt)
+		if got := d.Reason(); got != wedgeReason {
+			t.Errorf("Reason() = %q, want %q", got, wedgeReason)
+		}
+		assertStops(t, stops, 1)
+		if cmds := wedged.commands(); len(cmds) != 0 {
+			t.Errorf("the wedged slot received %v, want no commands", cmds)
+		}
+	})
+}
+
+func TestDrainerObserveDoesNothingWithoutDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &stubSlot{st: listeningSt}
+		d, stops, _ := newTestDrainer(t, s)
+		d.observe(listeningSt)
+		assertStops(t, stops, 0)
+		if cmds := s.commands(); len(cmds) != 0 || s.Status().Paused {
+			t.Errorf("the slot received %v, paused = %v, want no change", cmds, s.Status().Paused)
+		}
+		if got := d.Reason(); got != "" {
+			t.Errorf("Reason() = %q, want empty", got)
+		}
+	})
+}
+
+// While the exit check rejects the config, the daemon stays up and the status
+// says why. Once the file is fixed, the daemon exits.
+func TestDrainerFailedExitCheckHoldsExit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// release makes the drainer run the check again.
+		release func(d *drainer, stopped chan struct{})
+	}{
+		{"until the retry interval", func(_ *drainer, stopped chan struct{}) { <-stopped }},
+		{"until a reload calls recheck", func(d *drainer, _ chan struct{}) { d.recheck() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var fixed atomic.Bool
+				d, stops, stopped := newTestDrainer(t, &stubSlot{st: stableSt})
+				d.retryEvery = time.Second
+				d.exitCheck = func() (bool, string) {
+					if fixed.Load() {
+						return true, ""
+					}
+					return false, "config.yaml no longer parses"
+				}
+				d.Start(reloadReason)
+				assertStops(t, stops, 0)
+				st := d.State()
+				if want := reloadReason + " — exit held: config.yaml no longer parses"; !st.ExitHeld || st.Reason != want {
+					t.Errorf("State() = %+v, want ExitHeld and reason %q", st, want)
+				}
+
+				fixed.Store(true)
+				tc.release(d, stopped)
+				assertStops(t, stops, 1)
+				if st := d.State(); st.ExitHeld || st.Reason != reloadReason {
+					t.Errorf("State() = %+v after the exit, want ExitHeld = false and reason %q", st, reloadReason)
+				}
+			})
+		})
 	}
 }
 
-// A second accepted reload (or a reload accepted during a wedge drain) cannot
-// re-Start, but its freshly-validated hash must still supersede the prior
-// cause's acceptedSHA — otherwise the exit gate compares the on-disk file
-// against a wedge's "" (or a stale earlier hash) and mis-warns.
-func TestDrainerUpdateAcceptedSHASupersedes(t *testing.T) {
-	var sawSHA atomic.Value
-	d, _, stopped := newTestDrainer(&stubSlot{st: stableSt})
-	d.exitGate = func(acceptedSHA string) (bool, string) {
-		sawSHA.Store(acceptedSHA)
-		return true, ""
-	}
-	d.Start("wedged guest: a VM survived force-stop (see the slot's cycle record)", "") // wedge: SHA ""
-	d.UpdateAcceptedSHA("validated-reload-sha")                                         // reload accepted mid-drain
-	d.recheck()
-	waitStopped(t, stopped)
-	if got, _ := sawSHA.Load().(string); got != "validated-reload-sha" {
-		t.Errorf("exit gate saw acceptedSHA %q, want the superseding reload hash", got)
-	}
-	// Not draining → no-op (must not stash a hash that would mislead a later drain).
-	d2, _, _ := newTestDrainer(&stubSlot{st: stableSt})
-	d2.UpdateAcceptedSHA("ignored")
-	if d2.acceptedSHA != "" {
-		t.Errorf("UpdateAcceptedSHA set %q while not draining", d2.acceptedSHA)
-	}
-}
-
-func TestDrainerWedgedSlotCountsAsConverged(t *testing.T) {
-	wedged := &stubSlot{st: wedgedSt}
-	idle := &stubSlot{st: stableSt}
-	d, _, stopped := newTestDrainer(wedged, idle)
-	// The wedge arrives as a status change, not an explicit Start.
-	d.observe(wedgedSt)
-	if d.Reason() == "" {
-		t.Fatal("a wedged status did not start a drain")
-	}
-	waitStopped(t, stopped)
-}
-
-func TestDrainerObserveIsNoOpWhenIdle(t *testing.T) {
-	s := &stubSlot{st: statemachine.Status{State: statemachine.StateListening}}
-	d, stops, _ := newTestDrainer(s)
-	d.observe(statemachine.Status{State: statemachine.StateListening})
-	if len(s.commands()) != 0 {
-		t.Errorf("observe issued commands with no drain active: %v", s.commands())
-	}
-	if n := stops.Load(); n != 0 {
-		t.Errorf("observe stopped the daemon with no drain active")
-	}
-	if d.Reason() != "" {
-		t.Errorf("Reason() = %q, want empty", d.Reason())
-	}
-}
-
-// A failing exit gate HOLDS: no stop, the reason carries the hold
-// annotation, and a recheck after the gate flips ok exits exactly once.
-func TestDrainerExitGateHoldsThenReleases(t *testing.T) {
-	var gateOK atomic.Bool
-	var sawSHA atomic.Value
-	d, stops, stopped := newTestDrainer(&stubSlot{st: stableSt})
-	d.exitGate = func(acceptedSHA string) (bool, string) {
-		sawSHA.Store(acceptedSHA)
-		if gateOK.Load() {
+// Someone can resume a slot while the exit check reads the config file. The
+// slot then starts a new cycle, and the daemon must wait for that cycle to end.
+func TestDrainerResumeDuringExitCheckDelaysExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slot := &stubSlot{st: stableSt}
+		d, stops, _ := newTestDrainer(t, slot)
+		var resumed atomic.Bool
+		d.exitCheck = func() (bool, string) {
+			if resumed.CompareAndSwap(false, true) {
+				slot.setStatus(listeningSt)
+				d.observe(listeningSt)
+			}
 			return true, ""
 		}
-		return false, "config.yaml no longer parses"
-	}
-	d.Start("config reload (rpc): test", "abc123")
-	heldReason := "config reload (rpc): test — exit held: config.yaml no longer parses"
-	waitFor(t, func() bool { return d.Reason() == heldReason })
-	assertNotStopped(t, stops)
-	if got := d.Reason(); got != heldReason {
-		t.Errorf("held Reason() = %q", got)
-	}
-	if got, _ := sawSHA.Load().(string); got != "abc123" {
-		t.Errorf("exit gate saw acceptedSHA %q, want abc123", got)
-	}
-	// The operator fixes the file; an explicit recheck (reload RPC path)
-	// unblocks without waiting for the ticker.
-	gateOK.Store(true)
-	d.recheck()
-	waitStopped(t, stopped)
-	time.Sleep(50 * time.Millisecond)
-	if n := stops.Load(); n != 1 {
-		t.Errorf("stop() called %d time(s), want exactly 1", n)
-	}
-	if got := d.Reason(); got != "config reload (rpc): test" {
-		t.Errorf("Reason() after release = %q, want the hold annotation gone", got)
-	}
-}
-
-// The retry ticker alone (no RPC, no status change) re-runs the gate, so
-// fixing the file is sufficient to unblock a held exit.
-func TestDrainerExitGateRetriesOnTicker(t *testing.T) {
-	var gateOK atomic.Bool
-	d, _, stopped := newTestDrainer(&stubSlot{st: stableSt})
-	d.retryEvery = 10 * time.Millisecond
-	d.exitGate = func(string) (bool, string) {
-		if gateOK.Load() {
-			return true, ""
+		d.Start(reloadReason)
+		assertStops(t, stops, 0)
+		if !slot.Status().Paused {
+			t.Error("the drain didn't pause the resumed slot")
 		}
-		return false, "config.yaml no longer parses"
-	}
-	d.Start("config reload (rpc): test", "")
-	time.Sleep(30 * time.Millisecond) // the hold is in place, ticker running
-	gateOK.Store(true)
-	waitStopped(t, stopped)
-}
+		assertOneRecycle(t, slot)
 
-// ExitHeld is true while the exit check rejects the config, and false after the
-// check accepts it.
-func TestDrainerStateReportsExitHeld(t *testing.T) {
-	var gateOK atomic.Bool
-	d, _, stopped := newTestDrainer(&stubSlot{st: stableSt})
-	d.exitGate = func(string) (bool, string) {
-		if gateOK.Load() {
-			return true, ""
-		}
-		return false, "config.yaml no longer parses"
-	}
-	d.Start("config reload (rpc): test", "sha")
-	waitFor(t, func() bool { return d.State().ExitHeld })
-	gateOK.Store(true)
-	d.recheck()
-	waitStopped(t, stopped)
-	if d.State().ExitHeld {
-		t.Error("State().ExitHeld still set after release")
-	}
-}
-
-// A recheck that lands while tryExit is still running the exit gate must
-// not be dropped: the running tryExit replays it on the way out, so a
-// config fixed mid-gate exits now rather than on the next retry tick.
-func TestTryExitReplaysRecheckDuringGate(t *testing.T) {
-	var gateOK atomic.Bool
-	gateEntered := make(chan struct{})
-	gateRelease := make(chan struct{})
-	d, _, stopped := newTestDrainer(&stubSlot{st: stableSt})
-	d.exitGate = func(string) (bool, string) {
-		if gateOK.Load() {
-			return true, ""
-		}
-		close(gateEntered)
-		<-gateRelease
-		return false, "config.yaml no longer parses"
-	}
-	d.Start("config reload (rpc): test", "sha")
-	select {
-	case <-gateEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("exit gate never ran")
-	}
-	gateOK.Store(true)
-	d.tryExit() // the first tryExit is parked in the gate, so this one finds exitRunning set
-	close(gateRelease)
-	waitStopped(t, stopped)
-}
-
-// A Resume that races with the exit gate can un-stable a slot while the
-// gate's file I/O is in flight. tryExit's second stability
-// pass must catch this and defer the exit until the slot re-converges.
-func TestTryExitSecondPassBlocksEarlyExit(t *testing.T) {
-	slot := &stubSlot{st: stableSt}
-	gateEntered := make(chan struct{})
-	gateCanExit := make(chan struct{})
-	d, stops, stopped := newTestDrainer(slot)
-	// Gate is called twice: once by the first tryExit (blocked until
-	// gateCanExit is closed), and once by the second tryExit after the slot
-	// re-converges (passes through immediately since gateCanExit is already
-	// closed — a closed channel select case always succeeds).
-	d.exitGate = func(string) (bool, string) {
-		select {
-		case <-gateCanExit:
-			return true, "" // second tryExit: gate already released
-		default:
-			close(gateEntered) // signal: first tryExit has entered the gate
-			<-gateCanExit
-			return true, ""
-		}
-	}
-	d.Start("config reload (rpc): test", "")
-	<-gateEntered
-	// Simulate Resume landing while the gate's I/O is in flight.
-	slot.setStatus(statemachine.Status{State: statemachine.StateBackoff}) // Paused: false
-	close(gateCanExit)
-	// Second stability pass must catch the unstable slot — daemon must not stop.
-	assertNotStopped(t, stops)
-	// Slot re-converges; the next observe drives tryExit to completion.
-	slot.setStatus(stableSt)
-	d.observe(stableSt)
-	waitStopped(t, stopped)
+		slot.setStatus(stableSt)
+		d.observe(stableSt)
+		assertStops(t, stops, 1)
+	})
 }

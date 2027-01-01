@@ -96,9 +96,8 @@ type serviceHandler struct {
 	runErr error
 }
 
-// stopCheckpointInterval paces the CheckPoint bumps Execute sends while
-// draining: run's graceful shutdown (waiting out a running job, or the
-// drainer's exit-gate holding on a bad config) can take far longer than a
+// stopCheckpointInterval is how often Execute sends a new CheckPoint while the
+// daemon shuts down. Tearing down every guest can take far longer than a
 // single StopPending report covers, and the SCM/OS shutdown timeout force-
 // kills a service whose CheckPoint stops advancing. Comfortably under any
 // realistic WaitToKillServiceTimeout, so several checkpoints land before one

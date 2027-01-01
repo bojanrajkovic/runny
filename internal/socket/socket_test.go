@@ -28,7 +28,6 @@ import (
 	"github.com/bojanrajkovic/runny/internal/home"
 	"github.com/bojanrajkovic/runny/internal/logring"
 	"github.com/bojanrajkovic/runny/internal/statemachine"
-	"github.com/bojanrajkovic/runny/internal/versioncore"
 	runnyv1 "github.com/bojanrajkovic/runny/proto/runny/v1"
 )
 
@@ -527,7 +526,6 @@ func TestReloadAcceptedCarriesVerdictFields(t *testing.T) {
 //   - a non-empty per-process boot_id
 //   - the loaded config hash
 //   - exit_held, which is true while the daemon waits for a config fix
-//   - a protocol_version of at least 2, which means that the daemon reports the others
 func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	srv.ConfigSHA256 = "deadbeef"
@@ -546,9 +544,6 @@ func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	}
 	if !resp.GetExitHeld() {
 		t.Error("exit_held = false, want true")
-	}
-	if versioncore.WireProtocolVersion < 2 || resp.GetProtocolVersion() != versioncore.WireProtocolVersion {
-		t.Errorf("protocol_version = %d, want %d (>= 2)", resp.GetProtocolVersion(), versioncore.WireProtocolVersion)
 	}
 }
 
@@ -646,15 +641,6 @@ func TestSnapshotCarriesDraining(t *testing.T) {
 	srv.DrainFn = func() DrainState { return DrainState{Reason: "config reload (SIGHUP)"} }
 	if got := srv.snapshot().GetDraining(); got != "config reload (SIGHUP)" {
 		t.Errorf("draining = %q", got)
-	}
-}
-
-// The daemon must report the wire protocol version so that runnyctl can warn
-// when the daemon's version is older than its own.
-func TestSnapshotCarriesProtocolVersion(t *testing.T) {
-	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
-	if got := srv.snapshot().GetProtocolVersion(); got != versioncore.WireProtocolVersion {
-		t.Errorf("protocol_version = %d, want %d", got, versioncore.WireProtocolVersion)
 	}
 }
 

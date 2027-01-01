@@ -11,17 +11,13 @@ import (
 // versionSkew classifies the skew between this runnyctl and the runnyd it dials,
 // returning a one-line warning and whether to print it. A skew is only a
 // warning, because the versions differ after every upgrade until the daemon
-// restarts. versionSkew checks for two kinds of skew, and neither implies the
-// other:
-//   - version mismatch: the normalized x.y.z cores differ.
-//   - protocol behind: the cores match but the daemon's protocol is below what
-//     this CLI's stubs expect — the upgrade window the matched cores hide; '<',
-//     not '!=', so a newer daemon serving an older CLI never warns.
+// restarts. versionSkew returns a warning if the x.y.z cores of the two versions
+// differ.
 //
 // Quiet when the daemon's version is not known yet (a daemon predating the
 // field), or when this is an unstamped dev build (version "dev" has no core), so
 // a dev build never wears a false warning.
-func versionSkew(cliVersion, daemonVersion string, cliProto, daemonProto uint32) (string, bool) {
+func versionSkew(cliVersion, daemonVersion string) (string, bool) {
 	daemonCore := versioncore.Core(daemonVersion)
 	if daemonCore == "" {
 		return "", false
@@ -46,10 +42,6 @@ func versionSkew(cliVersion, daemonVersion string, cliProto, daemonProto uint32)
 			cliCore, daemonCore,
 		), true
 	}
-	if daemonProto < cliProto {
-		return "warning: this runnyd predates a capability runnyctl expects — some features may " +
-			"not work; upgrade or restart runnyd", true
-	}
 	return "", false
 }
 
@@ -66,7 +58,7 @@ func (c *ctl) warnSkew(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if w, skewed := versionSkew(version, resp.GetVersion(), versioncore.WireProtocolVersion, resp.GetProtocolVersion()); skewed {
+	if w, skewed := versionSkew(version, resp.GetVersion()); skewed {
 		fmt.Fprintln(c.err, w)
 	}
 }

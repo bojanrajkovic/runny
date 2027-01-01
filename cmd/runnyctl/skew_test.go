@@ -20,41 +20,35 @@ func TestVersionSkew(t *testing.T) {
 	cases := []struct {
 		name                       string
 		cliVer, daemonVer          string
-		cliProto, daemonProto      uint32
 		wantSkew                   bool
 		wantContains, wantExcludes string
 	}{
 		// The common case: at a beta release the SAME commit ships a CLI stamped
 		// 0.6.0 and a daemon reporting 0.6.0-beta.<sha>. Raw-string compare would
 		// false-alarm on every CI/dev install; normalized cores match → quiet.
-		{"beta pair same commit", "0.6.0", "0.6.0-beta.abc12345", 2, 2, false, "", ""},
+		{"beta pair same commit", "0.6.0", "0.6.0-beta.abc12345", false, "", ""},
 		// Fresh connect or a daemon predating the version field: nothing heard yet.
-		{"empty daemon version", "0.6.0", "", 2, 2, false, "", ""},
+		{"empty daemon version", "0.6.0", "", false, "", ""},
 		// An unstamped dev build (version "dev", no core) must not wear a false
 		// warning against any real daemon.
-		{"unstamped dev CLI", "dev", "0.6.0", 2, 2, false, "", ""},
+		{"unstamped dev CLI", "dev", "0.6.0", false, "", ""},
 		// The actionable headless case: the daemon is BEHIND this (newer) runnyctl —
 		// name the verb (a brew upgrade landed a newer runnyctl; upgrade the daemon).
-		{"daemon behind names upgrade-daemon", "0.6.0", "0.5.0", 2, 2, true, "upgrade-daemon", ""},
+		{"daemon behind names upgrade-daemon", "0.6.0", "0.5.0", true, "upgrade-daemon", ""},
 		// The other direction: the daemon is AHEAD, so runnyctl is the lagging install
 		// — never suggest upgrading the daemon down.
-		{"daemon ahead, runnyctl lagging", "0.5.0", "0.6.0", 2, 2, true, "upgrade the lagging install", "upgrade-daemon"},
+		{"daemon ahead, runnyctl lagging", "0.5.0", "0.6.0", true, "upgrade the lagging install", "upgrade-daemon"},
 		// The text names the daemon CORE, not its sha-bearing suffix, so a same-
 		// core daemon rebuild yields an identical warning (no churn).
-		{"mismatch names core not suffix", "0.6.0", "0.5.0-beta.deadbeef", 2, 2, true, "0.5.0", "deadbeef"},
-		// The canonical upgrade window: same x.y.z, daemon protocol behind. The
-		// version axis is blind (cores match); only the protocol axis sees it.
-		{"protocol behind", "0.6.0", "0.6.0", 2, 1, true, "upgrade or restart runnyd", ""},
-		// A daemon AHEAD of the CLI degrades nothing — the monotone direction.
-		{"newer daemon protocol", "0.6.0", "0.6.0", 2, 3, false, "", ""},
-		{"matched", "0.6.0", "0.6.0", 2, 2, false, "", ""},
+		{"mismatch names core not suffix", "0.6.0", "0.5.0-beta.deadbeef", true, "0.5.0", "deadbeef"},
+		{"matched", "0.6.0", "0.6.0", false, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			w, skewed := versionSkew(tc.cliVer, tc.daemonVer, tc.cliProto, tc.daemonProto)
+			w, skewed := versionSkew(tc.cliVer, tc.daemonVer)
 			if skewed != tc.wantSkew {
-				t.Fatalf("versionSkew(%q,%q,%d,%d) skewed=%v, want %v (warning=%q)",
-					tc.cliVer, tc.daemonVer, tc.cliProto, tc.daemonProto, skewed, tc.wantSkew, w)
+				t.Fatalf("versionSkew(%q,%q) skewed=%v, want %v (warning=%q)",
+					tc.cliVer, tc.daemonVer, skewed, tc.wantSkew, w)
 			}
 			if !skewed && w != "" {
 				t.Errorf("no skew must yield an empty warning, got %q", w)
@@ -91,9 +85,8 @@ func TestWarnSkew(t *testing.T) {
 		err          error
 		wantContains string // "" means nothing printed
 	}{
-		{"version mismatch warns", &runnyv1.GetStatusResponse{Version: "0.5.0", ProtocolVersion: 2}, nil, "upgrade-daemon"},
-		{"protocol behind warns", &runnyv1.GetStatusResponse{Version: "0.6.0", ProtocolVersion: 1}, nil, "predates a capability"},
-		{"matched is silent", &runnyv1.GetStatusResponse{Version: "0.6.0", ProtocolVersion: 2}, nil, ""},
+		{"version mismatch warns", &runnyv1.GetStatusResponse{Version: "0.5.0"}, nil, "upgrade-daemon"},
+		{"matched is silent", &runnyv1.GetStatusResponse{Version: "0.6.0"}, nil, ""},
 		// Best-effort: a down/old daemon fails the probe; the command itself
 		// surfaces the real error, so the skew check stays silent here.
 		{"status error is silent", nil, errors.New("connection refused"), ""},

@@ -26,7 +26,6 @@ import (
 	"github.com/bojanrajkovic/runny/internal/logring"
 	"github.com/bojanrajkovic/runny/internal/opacl"
 	"github.com/bojanrajkovic/runny/internal/statemachine"
-	"github.com/bojanrajkovic/runny/internal/versioncore"
 	runnyv1 "github.com/bojanrajkovic/runny/proto/runny/v1"
 )
 
@@ -315,13 +314,12 @@ func (s *Server) drainState() DrainState {
 func (s *Server) snapshot() *runnyv1.GetStatusResponse {
 	ds := s.drainState()
 	resp := &runnyv1.GetStatusResponse{
-		DaemonStarted:   timestamppb.New(s.Started),
-		Version:         s.Version,
-		Draining:        ds.Reason,
-		ProtocolVersion: versioncore.WireProtocolVersion,
-		BootId:          s.BootID,
-		ConfigSha256:    s.ConfigSHA256,
-		ExitHeld:        ds.ExitHeld,
+		DaemonStarted: timestamppb.New(s.Started),
+		Version:       s.Version,
+		Draining:      ds.Reason,
+		BootId:        s.BootID,
+		ConfigSha256:  s.ConfigSHA256,
+		ExitHeld:      ds.ExitHeld,
 	}
 	if s.LocalNetworkGrantFn != nil {
 		resp.LocalNetworkGrant = s.LocalNetworkGrantFn()

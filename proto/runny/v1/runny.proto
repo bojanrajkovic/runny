@@ -172,18 +172,9 @@ message GetStatusRequest {}
 // LIVE, never remembered: a cached "granted" would outlive a revoked grant — a
 // false negative that hides a real failure, which this project refuses.
 //
-// NOT gated on protocol_version, and a bump is unnecessary: this field is present
-// from the FIRST release onward, so no deployed daemon can predate it. The
-// "same-core daemon at protocol N that lacks this field" upgrade window the
-// protocol axis guards therefore cannot arise for it — there is no prior release
-// to be behind. (A future field that real, shipped releases could straddle would
-// still bump; this one straddles nothing.) A daemon also reports
-// UNSPECIFIED (0) if it runs on another OS or hasn't sampled the grant yet.
-//
-// Adding a value here is likewise un-gated: it has never shipped in a release, so
-// no client knows only the older values. A client that did see an unknown value
-// degrades cleanly to "no affordance" (runnyctl prints nothing) and falls back
-// to the local-network doctor check + the startup log.
+// Clients ignore a value that they don't recognize. The operator can still find
+// out whether the daemon has access from the local-network doctor check and the
+// startup log.
 enum LocalNetworkGrant {
   // The daemon does not publish this signal (predates the field) or has not yet
   // sampled, and on non-darwin builds. Clients show no grant affordance and rely
@@ -231,10 +222,6 @@ message GetStatusResponse {
   // can give up before the daemon replies, and the operator doesn't learn
   // whether the key was installed.
   google.protobuf.Duration inject_handler_wait = 5;
-  // Monotonic wire-contract version, bumped when the daemon gains a feature a
-  // client must detect before relying on it. A daemon at version 2 or
-  // later reports boot_id, config_sha256, and exit_held.
-  uint32 protocol_version = 6;
   // SHA-256 (hex) of the raw config bytes THIS running process loaded at its
   // cold start. A reload-following client compares it against the hash the
   // Reload RPC returned (ReloadResponse.config_sha256) to prove the respawn
@@ -248,9 +235,9 @@ message GetStatusResponse {
   // instance-id, which names the host's runner family and is STABLE across
   // respawns (it cannot discriminate).
   string boot_id = 8;
-  // Don't reuse this number. A client from an earlier release may still read the old field.
-  reserved 9;
-  reserved "drain_seq";
+  // Don't reuse these numbers. A client from an earlier release may still read the old fields.
+  reserved 6, 9;
+  reserved "protocol_version", "drain_seq";
   // True while the daemon can't restart because the new process would reject the
   // config file. Every slot is already paused or wedged. The daemon waits until
   // someone fixes the file, so a client should tell the operator to fix it.

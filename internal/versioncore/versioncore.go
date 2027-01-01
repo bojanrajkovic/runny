@@ -1,7 +1,6 @@
 // Package versioncore parses and compares x.y.z versions. runnyctl uses it to
 // warn when the daemon's version differs from its own, and the daemon uses it to
-// choose which runner tarballs to prune. WireProtocolVersion is the version of the
-// API between runnyctl and the daemon.
+// choose which runner tarballs to prune.
 package versioncore
 
 import (
@@ -9,18 +8,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-// WireProtocolVersion is the runny.v1 wire-contract version, published by the
-// daemon in GetStatusResponse.protocol_version and read by runnyctl's skew
-// check (cmd/runnyctl/skew.go) — one const, both sides, no lockstep bump.
-// Defined here — a stdlib-only leaf both internal/socket and runnyctl can
-// import — rather than in internal/socket, so runnyctl need not pull in
-// internal/socket's much heavier dependency graph (statemachine, cgo/vz) just
-// to read one constant. Bump it when the daemon gains a feature a client must
-// detect before relying on it. In version 2, the daemon reports boot_id,
-// config_sha256, and exit_held. Clients use these fields to wait for a reload
-// and to confirm that the new process loaded the right config.
-const WireProtocolVersion uint32 = 2
 
 var coreRE = regexp.MustCompile(`^\d+\.\d+\.\d+`)
 

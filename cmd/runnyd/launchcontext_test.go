@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"strings"
 	"testing"
 
 	runnyv1 "github.com/bojanrajkovic/runny/proto/runny/v1"
@@ -35,51 +34,15 @@ func TestClassifyLaunchContext(t *testing.T) {
 	}
 }
 
-// An orphaned (self-daemonized) runnyd must fail the local-network doctor check
-// immediately — before any guest boots — so `runnyctl doctor` is red and the
-// cause is named, rather than the operator discovering it as a "no route to
-// host" only at the first guest dial.
-func TestLocalNetworkReachFailsWhenOrphaned(t *testing.T) {
+func TestProbeLocalNetworkSelfDaemonizedWhenOrphaned(t *testing.T) {
 	defer func(orig func() launchContext) { launchContextNow = orig }(launchContextNow)
 	launchContextNow = func() launchContext { return launchOrphaned }
-	ok, detail := localNetworkReach()
-	if ok {
-		t.Fatal("an orphaned/self-daemonized runnyd must fail the local-network check")
+	got, detail := probeLocalNetwork()
+	if got != runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_SELF_DAEMONIZED {
+		t.Errorf("grant = %v, want SELF_DAEMONIZED", got)
 	}
-	if !strings.Contains(detail, "launchd") {
-		t.Errorf("detail should name the launchd/self-daemonize cause: %q", detail)
-	}
-}
-
-// The orphaned context must report the distinct SELF_DAEMONIZED grant, never
-// DENIED — unconditionally, even once a vmnet interface is up (the live probe
-// would otherwise return DENIED). For DENIED, runnyctl tells the operator to
-// grant Local Network access, which doesn't help a self-daemonized daemon. For
-// SELF_DAEMONIZED, it tells the operator to start runnyd through launchd or in
-// the foreground. The cause is also on the local-network doctor check + the
-// startup log.
-func TestLocalNetworkGrantSelfDaemonizedWhenOrphaned(t *testing.T) {
-	defer func(orig func() launchContext) { launchContextNow = orig }(launchContextNow)
-	launchContextNow = func() launchContext { return launchOrphaned }
-	if got := localNetworkGrant(); got != runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_SELF_DAEMONIZED {
-		t.Errorf("orphaned grant = %v, want SELF_DAEMONIZED (never DENIED — that misleads the TCC remediation)", got)
-	}
-}
-
-// Foreground and launchd contexts must NOT trip the orphaned branch — the check
-// falls through to the normal vmnet probe (which on a host without a vmnet
-// interface reports informational-green / UNKNOWN, exactly as before).
-func TestLocalNetworkNotOrphanedFallsThrough(t *testing.T) {
-	if vmnetInterfaceUp() {
-		t.Skip("a 192.168.64.0/24 interface is present; the live probe would run")
-	}
-	defer func(orig func() launchContext) { launchContextNow = orig }(launchContextNow)
-	launchContextNow = func() launchContext { return launchForeground }
-	if ok, detail := localNetworkReach(); !ok {
-		t.Errorf("foreground without vmnet must not fail: %q", detail)
-	}
-	if got := localNetworkGrant(); got != runnyv1.LocalNetworkGrant_LOCAL_NETWORK_GRANT_UNKNOWN {
-		t.Errorf("foreground grant without vmnet = %v, want UNKNOWN", got)
+	if detail != orphanedDenyDetail {
+		t.Errorf("detail = %q, want %q", detail, orphanedDenyDetail)
 	}
 }
 

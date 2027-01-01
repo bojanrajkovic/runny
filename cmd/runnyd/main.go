@@ -94,18 +94,12 @@ func run(parent context.Context) error {
 	if err := systemHomeOwnershipError(dir, runningAsManagedService(), systemHomeErr == nil); err != nil {
 		return err
 	}
-	dir = doctorHome(*checkOnly, *configFlag, dir)
+	if *checkOnly {
+		return runDoctorMode(*configFlag, dir)
+	}
 	isSystemDaemon := dir.String() == home.SystemHomeDir
-	// Skipped for every -doctor run, not just one pointed at another
-	// deployment: scaffolding and re-moding is a REPAIR, which a read-only
-	// diagnostic must report rather than perform. Nothing is lost on a home
-	// that does not exist yet — the config load below fails there regardless,
-	// so the only thing Ensure accomplished was leaving an empty skeleton
-	// behind.
-	if !*checkOnly {
-		if err := dir.Ensure(); err != nil {
-			return err
-		}
+	if err := dir.Ensure(); err != nil {
+		return err
 	}
 	if d := dockerConfigDefault(isSystemDaemon, dir, os.Getenv("DOCKER_CONFIG")); d != "" {
 		if err := os.Setenv("DOCKER_CONFIG", d); err != nil {
@@ -121,25 +115,20 @@ func run(parent context.Context) error {
 		return err
 	}
 
-	// Take the single-instance lock before touching the shared log file: a
-	// losing second instance must not interleave its startup lines into the
-	// winner's structured log. -doctor stays lock-free (read-only, useful
-	// against a live daemon).
-	if !*checkOnly {
-		lock, err := acquireLock(dir.LockPath())
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
+	// Take the single-instance lock before opening the log file. Otherwise a second
+	// runnyd would write startup lines into the running daemon's log before it
+	// failed to get the lock.
+	lock, err := acquireLock(dir.LockPath())
+	if err != nil {
+		return err
 	}
+	defer lock.Close()
 
-	// Claim SIGHUP before the startup checks, so its default
-	// terminate-the-process disposition can never hard-kill runnyd mid-startup
-	// — a scripted double-reload (`launchctl kill SIGHUP` twice), or a
-	// foreground runnyd's terminal closing. The consuming goroutine starts
-	// later, once the drainer exists; a signal arriving meanwhile waits in the
-	// buffer and triggers a reload then. -doctor exits before the goroutine,
-	// so the buffered signal is harmless there.
+	// Catch SIGHUP before the startup checks, because by default it kills the
+	// process. It can arrive during startup if a script sends it twice, or if
+	// someone closes the terminal that runnyd runs in. The goroutine that handles
+	// it starts later, once the drainer exists. A signal that arrives before then
+	// waits in the channel and triggers a reload.
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
@@ -156,7 +145,7 @@ func run(parent context.Context) error {
 	// stdout/stderr, an orphan has no terminal) and whether to raise the loud
 	// orphaned warning below.
 	launchCtx := launchContextNow()
-	logSink, logCloser, err := openLogSink(*checkOnly, launchCtx, dir.LogFile(), os.Stderr)
+	logSink, logCloser, err := openLogSink(launchCtx, dir.LogFile(), os.Stderr)
 	if err != nil {
 		return fmt.Errorf("opening log file: %w", err)
 	}
@@ -171,50 +160,34 @@ func run(parent context.Context) error {
 
 	// Delete the guest files that the last process left behind. Teardown keeps
 	// the disk of a guest that won't stop, so only this cleanup can free that
-	// space. It runs under the instance lock. -doctor skips it, because -doctor
-	// is read-only and can run beside a live daemon that's using its guests'
-	// files.
-	if !*checkOnly {
-		// ReapOrphans runs BEFORE the sweep, not after: on a backend with an
-		// orphan class (windows' bare HCS compute systems — see
-		// vm.Manager.ReapOrphans' doc comment), an unclean prior shutdown can
-		// leave a slot's clone file still held open, and RemoveAll fails
-		// outright the moment it hits one — not skip-and-continue — which
-		// used to crash-loop the daemon forever with nothing in between ever
-		// reaping the orphan. A no-op on backends with no such class (darwin).
-		// ReadInstancePrefix, not InstancePrefix: this runs before dir.Ensure(),
-		// so the generating accessor could be asked to persist an id into a home
-		// that does not exist yet. An install with no persisted prefix has never
-		// booted a guest and so has nothing to reap, and the empty prefix the
-		// read returns yields the bare slot name either way.
-		reapPrefix, _ := dir.ReadInstancePrefix()
-		if err := vmManager().ReapOrphans(dir.VMsDir(), reapPrefix); err != nil {
-			return fmt.Errorf("reaping orphaned VMs: %w", err)
-		}
-		if err := sweepVMsDir(dir.VMsDir(), logger); err != nil {
-			return fmt.Errorf("sweeping vms dir: %w", err)
-		}
-		if err := dir.Ensure(); err != nil {
-			return err
-		}
-		logger.Info("swept vms dir")
-		// Reap stale runner tarballs from the shared download store, keeping
-		// the newest few per flavor. Safe here and only here: cold start has no
-		// live cycle, so nothing holds a clone of an about-to-be-deleted
-		// version. Best-effort — disk hygiene must never refuse startup.
-		if err := images.PruneRunnerCache(dir.RunnerCacheDir(), runnerCacheKeep); err != nil {
-			logger.Warn("pruning runner cache failed; stale tarballs may linger", "err", err)
-		}
+	// space. The daemon holds the instance lock here, so no other daemon is using
+	// these files.
+	//
+	// ReapOrphans must run before the sweep. On Windows, guests can still be running
+	// if the last daemon didn't shut down cleanly. The sweep can't delete a running
+	// guest's disk, so ReapOrphans stops those guests first. An install without a
+	// saved prefix has never booted a guest, so an empty prefix is safe here.
+	reapPrefix, _ := dir.ReadInstancePrefix()
+	if err := vmManager().ReapOrphans(dir.VMsDir(), reapPrefix); err != nil {
+		return fmt.Errorf("reaping orphaned VMs: %w", err)
+	}
+	if err := sweepVMsDir(dir.VMsDir(), logger); err != nil {
+		return fmt.Errorf("sweeping vms dir: %w", err)
+	}
+	if err := dir.Ensure(); err != nil {
+		return err
+	}
+	logger.Info("swept vms dir")
+	// Delete old runner tarballs from the download cache, and keep the newest few
+	// for each platform. No cycle is running yet, so nothing is using a tarball. If
+	// this fails, the daemon still starts, because old tarballs only use disk space.
+	if err := images.PruneRunnerCache(dir.RunnerCacheDir(), runnerCacheKeep); err != nil {
+		logger.Warn("pruning runner cache failed; stale tarballs may linger", "err", err)
 	}
 
 	clients, distinctClients, err := buildClients(cfg)
 	if err != nil {
 		return err
-	}
-
-	doctor := makeDoctor(dir, configPath, cfg, distinctClients, *checkOnly)
-	if *checkOnly {
-		return runDoctor(doctor) // read-only: runs fine alongside a live daemon
 	}
 
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
@@ -240,6 +213,7 @@ func run(parent context.Context) error {
 		return err
 	}
 	logger.Info("runner namespace", "prefix", prefix)
+	doctor := makeDoctor(dir, configPath, cfg, distinctClients, prefix)
 
 	// Startup fails only on problems that a retry can't fix. If it failed on a
 	// GitHub outage, a registry outage, or a full disk, launchd would restart the
@@ -415,7 +389,7 @@ func run(parent context.Context) error {
 	// caller.
 	var reloadMu sync.Mutex
 	requestReload := func(ctx context.Context, source, reason string) socket.ReloadResult {
-		return runReload(ctx, &reloadMu, logger, dir, configPath, d, slots, source, reason)
+		return runReload(ctx, &reloadMu, logger, dir, configPath, prefix, d, slots, source, reason)
 	}
 	srv.ReloadFn = func(ctx context.Context, reason string) socket.ReloadResult {
 		return requestReload(ctx, "rpc", reason)
@@ -438,25 +412,12 @@ func run(parent context.Context) error {
 		go sampler.run(ctx)
 	}
 
-	// SIGHUP maps to the same validated reload path; the channel was claimed
-	// before the startup checks (above) so the default process-terminate
-	// disposition is already disarmed — a SIGHUP, or a foreground runnyd's
-	// terminal closing, drains gracefully instead of hard-killing mid-job.
-	// The channel is dedicated and never joins signal.NotifyContext, which
-	// would cancel the root context.
+	// SIGHUP requests the same reload as the Reload RPC. Closing the terminal of a
+	// foreground runnyd also sends SIGHUP. The reload drains the slots, so running
+	// jobs finish before runnyd exits. SIGHUP has its own channel, because
+	// signal.NotifyContext would cancel ctx and end those jobs.
 	go func() {
 		for range hup {
-			if d.Reason() != "" {
-				// Drain already running: skip the network preflight (storms
-				// must not burn token mints + registry resolves per signal);
-				// run the cheap local stage only, and scream if it fails —
-				// the respawn will load this file.
-				if _, err := home.LoadConfig(configPath); err != nil {
-					logger.Error("SIGHUP during drain: on-disk config is invalid and the respawn will load it", "err", err)
-				}
-				d.recheck()
-				continue
-			}
 			_ = requestReload(ctx, "SIGHUP", "")
 		}
 	}()
@@ -513,20 +474,19 @@ func sweepVMsDir(vmsDir string, logger *slog.Logger) error {
 var removeAll = os.RemoveAll
 
 // runReload checks the config on disk and, if it passes, starts a drain that ends
-// with a restart. The Reload RPC handler and the SIGHUP handler both call it. The log and the drain
-// reason include source, which is "rpc" or "SIGHUP".
+// with a restart. The Reload RPC handler and the SIGHUP handler both call it. The
+// log and the drain reason include source, which is "rpc" or "SIGHUP".
 //
-// Serialized so concurrent callers never run overlapping preflights (each
-// serialized call still revalidates fresh). It never gates on an active
-// drain: the imminent respawn loads the on-disk file whether or not it was
-// validated, so the verdict matters most then. The drain is daemon-owned,
-// never tied to the caller's context — a runnyctl that disconnects after
-// acceptance cannot orphan it.
-func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, dir home.Dir, configPath string, d *drainer, slots []*statemachine.Slot, source, reason string) socket.ReloadResult {
+// runReload holds reloadMu, so only one reload runs at a time. Each reload reads the
+// file again. It checks the config even if the daemon is already draining, because
+// rejecting a reload doesn't cancel that drain, and the next daemon loads the file
+// on disk. After runReload starts a drain, the drain continues even if the caller
+// disconnects.
+func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, dir home.Dir, configPath, prefix string, d *drainer, slots []*statemachine.Slot, source, reason string) socket.ReloadResult {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
 	logger.Info("config reload requested", "source", source, "reason", reason)
-	sha, failed, warnings := preflightReload(ctx, dir, configPath)
+	sha, failed, warnings := preflightReload(ctx, dir, configPath, prefix)
 	for _, c := range warnings {
 		logger.Warn("reload validation warning (not blocking)", "check", c.Name, "detail", c.Detail)
 	}
@@ -808,7 +768,7 @@ func buildClients(cfg *home.Config) (map[ghKey]*github.Client, []*github.Client,
 // runs fewer checks. A reload also reports GitHub, registry, and disk problems,
 // because an operator is waiting for the answer and the old config still works.
 // Each network check has its own time limit (checkBudget).
-func preflightReload(ctx context.Context, dir home.Dir, configPath string) (sha string, failed, warnings []socket.DoctorCheck) {
+func preflightReload(ctx context.Context, dir home.Dir, configPath, prefix string) (sha string, failed, warnings []socket.DoctorCheck) {
 	// One read: the SHA describes exactly the bytes validated below, so the
 	// accepted hash provably names the file version this preflight vetted.
 	newCfg, sha, err := home.LoadConfigSHA(configPath)
@@ -824,7 +784,7 @@ func preflightReload(ctx context.Context, dir home.Dir, configPath string) (sha 
 		}
 		return sha, []socket.DoctorCheck{{Name: name, OK: false, Detail: err.Error()}}, nil
 	}
-	failed, warnings = splitPreflightChecks(makeDoctor(dir, configPath, newCfg, newClients, false)(ctx))
+	failed, warnings = splitPreflightChecks(makeDoctor(dir, configPath, newCfg, newClients, prefix)(ctx))
 	return sha, failed, warnings
 }
 
@@ -833,8 +793,6 @@ func preflightReload(ctx context.Context, dir home.Dir, configPath string) (sha 
 // unchanged, except for these checks:
 //
 //   - local-network only warns, because no config change can fix it.
-//   - competing-registration only warns, because a leftover per-user agent doesn't
-//     affect whether the new config is valid.
 //   - disk-headroom rejects the reload with a longer detail. The daemon
 //     measures the disk while guests are running, and the restart deletes those
 //     guests' disks. The longer detail tells the operator that those disks use
@@ -845,7 +803,7 @@ func splitPreflightChecks(checks []socket.DoctorCheck) (failed, warnings []socke
 			continue
 		}
 		switch c.Name {
-		case "local-network", "competing-registration":
+		case "local-network":
 			warnings = append(warnings, c)
 		case "disk-headroom":
 			c.Detail += " (the disks of running guests use some of the space, and the restart deletes those disks)"
@@ -878,59 +836,20 @@ func checkMacOSGuestCap(cfg *home.Config) socket.DoctorCheck {
 	)}
 }
 
-// checkRunnerNamespace checks the length of the runner names that this install
-// would use.
+// checkRunnerNamespace checks that this install's runner names fit GitHub's length
+// limit. GitHub rejects a longer name with a 422 every time, so the slot would fail
+// at MINT_JIT forever.
 //
-// If readOnlyHome is false, dir is the daemon's own home, and the check calls
-// InstancePrefix, which generates and saves a prefix if the home doesn't have a
-// saved one. If readOnlyHome is true, a person ran `runnyd -doctor`, possibly with
-// sudo and on another account's home. If the check saved a prefix file, that person
-// would own it, and a daemon that can't read the file can't start. So the check only
-// reads the prefix. If the home doesn't have a saved prefix, the check uses
-// WorstCasePrefix, as -test-config does. The check can then reject a config whose
-// names are close to the limit, but a config that passes with WorstCasePrefix also
-// passes with the real prefix.
-func checkRunnerNamespace(dir home.Dir, cfg *home.Config, readOnlyHome bool) socket.DoctorCheck {
-	fail := func(detail string) socket.DoctorCheck {
-		return socket.DoctorCheck{Name: "runner-namespace", OK: false, Detail: detail}
-	}
-	var prefix, note string
-	if readOnlyHome {
-		persisted, ok := dir.ReadInstancePrefix()
-		prefix, note = persisted, ""
-		if !ok {
-			// ReadInstancePrefix answers "" for an ABSENT id and for an
-			// unreadable one alike, and those are opposite verdicts. Absent is
-			// a deployment that has not started yet — nothing wrong. Present
-			// but unreadable is the state this whole path exists to surface:
-			// the daemon's own startup fails hard on it, since InstancePrefix
-			// returns the read error rather than regenerating. Reporting OK
-			// would leave the operator holding a green diagnostic and a dead
-			// daemon, which is the failure mode this project exists to kill.
-			// The read is repeated rather than stat'd because stat SUCCEEDS on
-			// an unreadable file — it needs no permission on the file itself —
-			// so only the read carries the errno worth printing.
-			switch _, err := os.ReadFile(dir.InstanceIDPath()); {
-			case err == nil:
-				// Readable but empty or whitespace: the daemon regenerates
-				// this on its next start, so it is not a failure.
-				note = " (instance id is empty and will be regenerated; validated against the worst-case prefix)"
-			case os.IsNotExist(err):
-				note = " (no instance id persisted; validated against the worst-case prefix)"
-			default:
-				return fail(fmt.Sprintf("%s exists but cannot be read (%v) — the daemon can't start until the account that runs runnyd has permission to read the file",
-					dir.InstanceIDPath(), err))
-			}
-			prefix = home.WorstCasePrefix()
-		}
-	} else {
-		var err error
-		if prefix, err = dir.InstancePrefix(); err != nil {
-			return fail(err.Error())
-		}
+// If prefix is home.WorstCasePrefix, the detail includes a note, because the real
+// prefix can be shorter. A name that's close to the limit can fail this check and
+// still be valid with the real prefix.
+func checkRunnerNamespace(prefix string, cfg *home.Config) socket.DoctorCheck {
+	note := ""
+	if prefix == home.WorstCasePrefix() {
+		note = " (runnyd couldn't read a saved prefix, so this check used the longest possible one)"
 	}
 	if err := home.ValidateRunnerNames(prefix, cfg.Pools); err != nil {
-		return fail(err.Error() + note)
+		return socket.DoctorCheck{Name: "runner-namespace", OK: false, Detail: err.Error() + note}
 	}
 	return socket.DoctorCheck{Name: "runner-namespace", OK: true, Detail: prefix + note}
 }
@@ -972,6 +891,46 @@ func localConfigChecks(cfg *home.Config, prefix string) []socket.DoctorCheck {
 		}
 	}
 	return failed
+}
+
+// runDoctorMode implements `runnyd -doctor`. It runs every check, prints the
+// results, and returns an error if a check fails. resolved is the home that the
+// daemon would use, and configFlag is the value of -config.
+//
+// It only reads the home. An operator can run it with sudo on another account's
+// home. If it created a file there, the daemon might not be able to read that file.
+//
+// It works while the daemon is running, because it doesn't take the instance lock.
+// Only the process that holds the lock can write to the daemon's log file, so
+// runDoctorMode logs to stderr.
+func runDoctorMode(configFlag string, resolved home.Dir) error {
+	dir := doctorHome(configFlag, resolved)
+	if d := dockerConfigDefault(dir.String() == home.SystemHomeDir, dir, os.Getenv("DOCKER_CONFIG")); d != "" {
+		if err := os.Setenv("DOCKER_CONFIG", d); err != nil {
+			return err
+		}
+	}
+	configPath := configFlag
+	if configPath == "" {
+		configPath = dir.ConfigPath()
+	}
+	cfg, sha, err := home.LoadConfigSHA(configPath)
+	if err != nil {
+		return err
+	}
+
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.Info("runnyd starting", "version", version, "home", dir.String(), "config_sha256", sha)
+
+	_, clients, err := buildClients(cfg)
+	if err != nil {
+		return err
+	}
+	prefix, ok := dir.ReadInstancePrefix()
+	if !ok {
+		prefix = home.WorstCasePrefix()
+	}
+	return runDoctor(makeDoctor(dir, configPath, cfg, clients, prefix))
 }
 
 func runDoctor(doctor func(context.Context) []socket.DoctorCheck) error {
@@ -1036,10 +995,10 @@ func hostChecks() []socket.DoctorCheck {
 // makeDoctor builds the full list of checks, for `runnyd -doctor`, the Doctor
 // RPC, and a reload. Startup runs only hostChecks and localConfigChecks.
 //
-// makeDoctor passes readOnlyHome to checkRunnerNamespace, the one check that can
-// write to the home. A -doctor run passes true. The daemon passes false, because
-// it checks its own home.
-func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*github.Client, readOnlyHome bool) func(context.Context) []socket.DoctorCheck {
+// The checks only read the home, because -doctor can run on another account's home.
+// prefix is the start of every runner name. The daemon passes the prefix that it
+// read at startup.
+func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*github.Client, prefix string) func(context.Context) []socket.DoctorCheck {
 	return func(ctx context.Context) []socket.DoctorCheck {
 		checks := hostChecks()
 		add := func(name string, ok bool, detail string) {
@@ -1058,25 +1017,11 @@ func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*gi
 			add("config-drift", true, "config.yaml matches the running config")
 		}
 
-		// checkRunnerNamespace compares the runner names with GitHub's length
-		// limit. GitHub rejects a longer name with a 422 every time, so the slot
-		// would fail at MINT_JIT forever.
-		checks = append(checks, checkRunnerNamespace(dir, cfg, readOnlyHome), checkMacOSGuestCap(cfg))
+		checks = append(checks, checkRunnerNamespace(prefix, cfg), checkMacOSGuestCap(cfg))
 
-		// Local Network (TCC): a self-daemonized / reparented runnyd (one launchd
-		// did not start) is silently denied vmnet access, so guest dials fail "no
-		// route to host"; a launchd-started daemon of any uid is auto-allowed. The
-		// orphaned context fails this check immediately; otherwise the probe only
-		// asserts once a vmnet interface is up, so at idle startup it is
-		// informational — run `runnyd -doctor` (or the Doctor RPC) while a guest is
-		// running to confirm the grant. Only meaningful on darwin (docs/deploy.md).
+		// Only macOS has the Local Network permission.
 		if runtime.GOOS == "darwin" {
-			ok, detail := localNetworkReach()
-			add("local-network", ok, detail)
-			// A per-user runnyd agent co-registered with this system daemon is the one
-			// cross-shape conflict the ownership model no longer auto-resolves — surface
-			// it loudly here so a headless operator can spot it in one command.
-			checks = append(checks, checkCompetingRegistration(ctx, dir))
+			checks = append(checks, localNetworkCheck(probeLocalNetwork()))
 		}
 
 		for _, gh := range clients {

@@ -7,7 +7,6 @@ load("//tools/sign:sign.bzl", "codesign_binary", "notarize_binary")
 go_library(
     name = "runnyd_lib",
     srcs = [
-        "competing.go",
         "dockerconfig.go",
         "doctorhome.go",
         "drain.go",
@@ -45,15 +44,12 @@ go_library(
         "//internal/guest",
         "//internal/home",
         "//internal/images",
-        "//internal/launchd",
         "//internal/logring",
         "//internal/obs",
         "//internal/oci",
-        "//internal/opacl",
         "//internal/socket",
         "//internal/sshx",
         "//internal/statemachine",
-        "//internal/sysdaemon",
         "//internal/tart",
         "//internal/telemetry",
         "//internal/vhdx",
@@ -154,7 +150,6 @@ notarize_binary(
 go_test(
     name = "runnyd_test",
     srcs = [
-        "competing_test.go",
         "dockerconfig_test.go",
         "doctorhome_test.go",
         "doctorwrites_test.go",
@@ -174,7 +169,6 @@ go_test(
     embed = [":runnyd_lib"],
     deps = [
         "//internal/home",
-        "//internal/launchd",
         "//internal/oci",
         "//internal/socket",
         "//internal/statemachine",

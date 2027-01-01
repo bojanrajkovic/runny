@@ -7,39 +7,12 @@ import (
 	"testing"
 )
 
-// -doctor must not bring the log file into existence. Against another
-// deployment's home the create is the read-only violation; against the
-// invoker's own it is a second, UNLOCKED writer on a live daemon's log.
-func TestOpenLogSinkDoctorOpensNoFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "runnyd.log")
-	var console bytes.Buffer
-
-	w, closer, err := openLogSink(true, launchForeground, path, &console)
-	if err != nil {
-		t.Fatalf("openLogSink(-doctor) err = %v, want nil", err)
-	}
-	defer closer.Close()
-
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("openLogSink(-doctor) created %s (stat err = %v), want no file at all", path, err)
-	}
-	if _, err := w.Write([]byte("check output\n")); err != nil {
-		t.Fatalf("writing to the doctor sink: %v", err)
-	}
-	if console.String() != "check output\n" {
-		t.Errorf("doctor sink wrote %q to the console, want the line teed there", console.String())
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("a write through the doctor sink created %s, want the console only", path)
-	}
-}
-
-// The real daemon still gets its file, and a foreground one still tees.
+// A foreground daemon writes each line to its log file and to the console.
 func TestOpenLogSinkDaemonOpensTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runnyd.log")
 	var console bytes.Buffer
 
-	w, closer, err := openLogSink(false, launchForeground, path, &console)
+	w, closer, err := openLogSink(launchForeground, path, &console)
 	if err != nil {
 		t.Fatalf("openLogSink(daemon) err = %v, want nil", err)
 	}
@@ -62,13 +35,13 @@ func TestOpenLogSinkDaemonOpensTheFile(t *testing.T) {
 	}
 }
 
-// A launchd/SCM-started daemon writes to the file only — the existing
-// logSinkFor rule, still reached through the new seam.
+// When launchd or the Service Control Manager starts the daemon, the daemon writes
+// only to the log file.
 func TestOpenLogSinkServiceDoesNotTee(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runnyd.log")
 	var console bytes.Buffer
 
-	w, closer, err := openLogSink(false, launchService, path, &console)
+	w, closer, err := openLogSink(launchService, path, &console)
 	if err != nil {
 		t.Fatalf("openLogSink(service) err = %v, want nil", err)
 	}

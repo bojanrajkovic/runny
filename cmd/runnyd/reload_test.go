@@ -109,18 +109,11 @@ func TestSplitPreflightChecks(t *testing.T) {
 	failed, warnings := splitPreflightChecks([]socket.DoctorCheck{
 		{Name: "platform", OK: true, Detail: "darwin/arm64"},
 		{Name: "local-network", OK: false, Detail: "cannot reach the guest subnet"},
-		{Name: "competing-registration", OK: false, Detail: "a per-user runnyd agent is registered"},
 		{Name: "disk-headroom", OK: false, Detail: "12GB free; <30GB risks mid-job disk exhaustion"},
 		{Name: "runner-perm:org:example", OK: false, Detail: "401"},
 	})
-	// local-network AND competing-registration both become warnings — neither
-	// affects whether the new config is valid, so neither must refuse a reload.
-	warnNames := map[string]bool{}
-	for _, c := range warnings {
-		warnNames[c.Name] = true
-	}
-	if len(warnings) != 2 || !warnNames["local-network"] || !warnNames["competing-registration"] {
-		t.Errorf("warnings = %+v, want local-network + competing-registration", warnings)
+	if len(warnings) != 1 || warnings[0].Name != "local-network" {
+		t.Errorf("warnings = %+v, want only local-network", warnings)
 	}
 	if len(failed) != 2 {
 		t.Fatalf("failed = %+v, want disk-headroom + runner-perm", failed)
@@ -213,7 +206,7 @@ func TestReloadRefusesUnparseableConfig(t *testing.T) {
 	configPath := writeTestConfigFile(t, []byte("pools: [\n"))
 	d, _, _ := newTestDrainer(&stubSlot{st: jobSt})
 	var mu sync.Mutex
-	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, d, nil, "test", "")
+	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, "host-00112233", d, nil, "test", "")
 	if res.Accepted || len(res.FailedChecks) != 1 || res.FailedChecks[0].Name != "config-parse" {
 		t.Errorf("got accepted=%v checks=%+v, want a config-parse failure", res.Accepted, res.FailedChecks)
 	}
@@ -286,7 +279,7 @@ func TestPreflightReloadRefusesUnparseableConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("pools: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sha, failed, warnings := preflightReload(context.Background(), dir, path)
+	sha, failed, warnings := preflightReload(context.Background(), dir, path, "host-00112233")
 	if sha == "" {
 		t.Error("sha empty for a readable (if unparseable) file")
 	}
@@ -343,7 +336,7 @@ func TestMakeDoctorConfigDrift(t *testing.T) {
 	cancel()
 	drift := func() socket.DoctorCheck {
 		t.Helper()
-		for _, c := range makeDoctor(dir, path, cfg, nil, false)(ctx) {
+		for _, c := range makeDoctor(dir, path, cfg, nil, "host-00112233")(ctx) {
 			if c.Name == "config-drift" {
 				return c
 			}

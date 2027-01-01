@@ -1,12 +1,15 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -64,75 +67,35 @@ func snapshotTree(t *testing.T, root string) []string {
 	return out
 }
 
-// checkRunnerNamespace used to resolve the prefix through the GENERATING
-// accessor unconditionally, persisting an instance-id owned by whoever ran the
-// command — under `sudo runnyd -doctor -config <system home>`, root. The
-// service account could then be unable to read it, and InstancePrefix surfaces
-// a read denial as an error rather than regenerating, so every later
-// startup would fail. A read-only check would break the install that it was
-// supposed to diagnose.
-func TestCheckRunnerNamespaceReadOnlyPersistsNothing(t *testing.T) {
-	dir, _ := seedDiagnosableHome(t)
-	cfg := &home.Config{}
-
-	c := checkRunnerNamespace(dir, cfg, true)
-
-	if _, err := os.Stat(dir.InstanceIDPath()); !os.IsNotExist(err) {
-		t.Errorf("a read-only doctor pass created %s (stat err = %v), want no file", dir.InstanceIDPath(), err)
+func TestCheckRunnerNamespace(t *testing.T) {
+	const note = "longest possible"
+	short := &home.Config{Pools: []home.PoolConfig{{Name: "mac", Count: 1}}}
+	long := &home.Config{Pools: []home.PoolConfig{{Name: strings.Repeat("p", 64), Count: 1}}}
+	cases := []struct {
+		name     string
+		prefix   string
+		cfg      *home.Config
+		wantOK   bool
+		wantNote bool
+	}{
+		{"saved prefix, short pool name", "host-00112233", short, true, false},
+		{"saved prefix, long pool name", "host-00112233", long, false, false},
+		{"worst-case prefix, short pool name", home.WorstCasePrefix(), short, true, true},
+		{"worst-case prefix, long pool name", home.WorstCasePrefix(), long, false, true},
 	}
-	if !c.OK {
-		t.Errorf("runner-namespace on a never-started home = FAIL (%s), want OK on the worst-case prefix", c.Detail)
-	}
-	if !strings.Contains(c.Detail, home.WorstCasePrefix()) {
-		t.Errorf("detail = %q, want it to name the worst-case prefix it validated against", c.Detail)
-	}
-}
-
-// "Absent" and "unreadable" are NOT the same verdict. An id that exists but
-// cannot be read is precisely the state this whole path exists to surface:
-// the daemon's own startup fails hard on it, because InstancePrefix returns
-// the read error rather than regenerating. A diagnostic that reported OK here
-// would be silent about the exact failure the operator ran it to explain.
-func TestCheckRunnerNamespaceReadOnlyUnreadableIDFails(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows mode bits are inert: 0000 does not deny a read")
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("root reads a 0000 file regardless of mode")
-	}
-	dir, _ := seedDiagnosableHome(t)
-	if err := os.WriteFile(dir.InstanceIDPath(), []byte("someone-elses-00112233\n"), 0o000); err != nil {
-		t.Fatalf("seeding an unreadable instance-id: %v", err)
-	}
-
-	c := checkRunnerNamespace(dir, &home.Config{}, true)
-
-	if c.OK {
-		t.Fatalf("an unreadable instance-id must FAIL the check, got OK (%s)", c.Detail)
-	}
-	if strings.Contains(c.Detail, "no instance id persisted") {
-		t.Errorf("detail = %q, but an id IS persisted — it just cannot be read", c.Detail)
-	}
-	if !strings.Contains(c.Detail, "instance-id") {
-		t.Errorf("detail = %q, want it to name the file it could not read", c.Detail)
-	}
-}
-
-// When the daemon checks its own home, the check saves an instance-id if the file
-// is missing.
-func TestCheckRunnerNamespaceWritableHomeStillPersists(t *testing.T) {
-	dir, _ := seedDiagnosableHome(t)
-
-	c := checkRunnerNamespace(dir, &home.Config{}, false)
-	if !c.OK {
-		t.Fatalf("runner-namespace on a writable home = FAIL (%s), want OK", c.Detail)
-	}
-	b, err := os.ReadFile(dir.InstanceIDPath())
-	if err != nil {
-		t.Fatalf("the check didn't save an instance-id in the daemon's own home: %v", err)
-	}
-	if strings.TrimSpace(string(b)) != c.Detail {
-		t.Errorf("persisted id %q, but the check reported %q", strings.TrimSpace(string(b)), c.Detail)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := checkRunnerNamespace(tc.prefix, tc.cfg)
+			if c.OK != tc.wantOK {
+				t.Errorf("OK = %v, want %v (detail %q)", c.OK, tc.wantOK, c.Detail)
+			}
+			if !strings.Contains(c.Detail, tc.prefix) {
+				t.Errorf("detail = %q, want it to include the prefix %q", c.Detail, tc.prefix)
+			}
+			if got := strings.Contains(c.Detail, note); got != tc.wantNote {
+				t.Errorf("detail = %q, want the worst-case note: %v", c.Detail, tc.wantNote)
+			}
+		})
 	}
 }
 
@@ -157,32 +120,39 @@ func TestInstanceIDIsGroupAndWorldReadable(t *testing.T) {
 	}
 }
 
-// The class guard, not a per-write assertion: a doctor pass must leave the
-// diagnosed home byte-identical. This is what catches the NEXT write added to
-// a check — the failure mode that produced this bug, where the read-only guard
-// was honoured at one site and two others grew past it.
+// -doctor must only read the home. runDoctorMode's comment explains why.
 func TestDoctorSuiteWritesNothingToAReadOnlyHome(t *testing.T) {
 	dir, configPath := seedDiagnosableHome(t)
-	// Built in Go rather than loaded: the suite needs at least one pool (a
-	// zero-pool config is invalid), but a resolvable image would make the
-	// image-resolve check reach a registry. An unparseable ref fails at
-	// oci.ParseRef and skips the network call, leaving every LOCAL check —
-	// the ones that could write — running exactly as they do in production.
-	cfg := &home.Config{Pools: []home.PoolConfig{{Name: "p", OS: "linux", Count: 1, Image: ""}}}
+	gh := httptest.NewServer(http.NotFoundHandler())
+	defer gh.Close()
+	// The image name has invalid syntax, so the image check fails before it contacts
+	// a registry.
+	config := `pools:
+  - name: p
+    os: linux
+    image: "not an image"
+    count: 1
+    target:
+      org: example
+    github:
+      app_id: 1
+      api_base: ` + gh.URL + `
+      private_key_path: ` + testRSAKeyPath(t) + `
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", configPath, err)
+	}
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
 
 	before := snapshotTree(t, dir.String())
-	// nil clients: the per-client loop is the other network one.
-	for _, c := range makeDoctor(dir, configPath, cfg, nil, true)(context.Background()) {
-		t.Logf("%-28s ok=%v %s", c.Name, c.OK, c.Detail)
+	// runDoctorMode returns this error only after it runs the checks.
+	if err := runDoctorMode("", dir); err == nil || !strings.Contains(err.Error(), "check(s) failed") {
+		t.Fatalf("runDoctorMode err = %v, want failed checks", err)
 	}
 	after := snapshotTree(t, dir.String())
 
-	if len(before) != len(after) {
-		t.Fatalf("the doctor pass changed the home's contents:\n before: %v\n  after: %v", before, after)
-	}
-	for i := range before {
-		if before[i] != after[i] {
-			t.Errorf("the doctor pass wrote to the diagnosed home: %q became %q", before[i], after[i])
-		}
+	if !slices.Equal(before, after) {
+		t.Errorf("-doctor changed the home:\n before: %v\n  after: %v", before, after)
 	}
 }

@@ -33,8 +33,6 @@ type drainer struct {
 	// on disk, and if not, why. While it returns false, the daemon stays up with
 	// its slots paused. Nil means the daemon can always exit.
 	exitCheck func() (ok bool, detail string)
-	// retryEvery overrides the 30-second retry interval in tests.
-	retryEvery time.Duration
 	// A send on wake makes run check the slots and the config again. The channel
 	// needs a buffer of one. If a send arrives while run is working, the buffer
 	// stores it until the next pass. One value is enough, because each pass
@@ -52,6 +50,11 @@ func (d *drainer) setHold(detail string) {
 	defer d.mu.Unlock()
 	d.holdDetail = detail
 }
+
+// drainRetryInterval is how often run checks the slots and the config when no
+// status change or reload wakes it. A slot drops a recycle when its command
+// queue is full, and a status change doesn't follow a fixed config file.
+const drainRetryInterval = 30 * time.Second
 
 // stableStatus reports whether a slot is in a state that can't start a job.
 func stableStatus(st statemachine.Status) bool {
@@ -139,11 +142,7 @@ func (d *drainer) recheck() {
 // run must not hold d.mu while it calls a slot, because SetPaused calls observe,
 // which takes d.mu.
 func (d *drainer) run(reason string) {
-	interval := d.retryEvery
-	if interval == 0 {
-		interval = 30 * time.Second
-	}
-	retry := time.NewTicker(interval)
+	retry := time.NewTicker(drainRetryInterval)
 	defer retry.Stop()
 
 	for d.ctx.Err() == nil {

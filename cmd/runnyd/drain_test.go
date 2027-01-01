@@ -192,13 +192,12 @@ func TestDrainerResendsDroppedRecycle(t *testing.T) {
 		resend func(*drainer)
 	}{
 		{"on the next status change", func(d *drainer) { d.observe(jobSt) }},
-		{"on the retry interval", func(d *drainer) { <-time.After(d.retryEvery) }},
+		{"on the retry interval", func(*drainer) { <-time.After(drainRetryInterval) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				full := &stubSlot{st: jobSt, drop: 1}
 				d, stops, _ := newTestDrainer(t, full)
-				d.retryEvery = time.Second
 				d.Start(reloadReason)
 				assertStops(t, stops, 0)
 				if got := full.commands(); len(got) != 0 {
@@ -273,7 +272,6 @@ func TestDrainerFailedExitCheckHoldsExit(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var fixed atomic.Bool
 				d, stops, stopped := newTestDrainer(t, &stubSlot{st: stableSt})
-				d.retryEvery = time.Second
 				d.exitCheck = func() (bool, string) {
 					if fixed.Load() {
 						return true, ""

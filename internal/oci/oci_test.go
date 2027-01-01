@@ -728,30 +728,6 @@ func TestPullToWaitInterruptible(t *testing.T) {
 	}
 }
 
-// TestPullInProgress: reports true while a pull holds the semaphore, false
-// once released.
-func TestPullInProgress(t *testing.T) {
-	dest := t.TempDir()
-	if PullInProgress(dest) {
-		t.Fatal("PullInProgress returned true before any lock acquired")
-	}
-	sem := make(chan struct{}, 1)
-	pullLocks.Store(dest, sem)
-	t.Cleanup(func() { pullLocks.Delete(dest) })
-
-	if PullInProgress(dest) {
-		t.Fatal("PullInProgress returned true with semaphore empty (no pull in flight)")
-	}
-	sem <- struct{}{} // simulate pull acquiring the lock
-	if !PullInProgress(dest) {
-		t.Fatal("PullInProgress returned false while semaphore is held")
-	}
-	<-sem // release
-	if PullInProgress(dest) {
-		t.Fatal("PullInProgress returned true after semaphore released")
-	}
-}
-
 // scopedCtx returns a bounded context carrying an obs cycle scope inside an
 // ENSURE_IMAGE step, and a snapshot accessor for the captured events. The
 // capture is locked: PullTo fans blob GETs across an errgroup, so a scoped

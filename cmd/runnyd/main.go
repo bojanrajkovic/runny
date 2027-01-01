@@ -184,6 +184,12 @@ func run(parent context.Context) error {
 	if err := images.PruneRunnerCache(dir.RunnerCacheDir(), runnerCacheKeep); err != nil {
 		logger.Warn("pruning runner cache failed; stale tarballs may linger", "err", err)
 	}
+	// Delete the partial downloads that the last process left. runnyd can't resume a
+	// partial download, so the leftover files only use disk space. Prune skips
+	// partial downloads because it can run while a download is in progress.
+	if err := images.DeletePartialDownloads(dir.RunnerCacheDir(), dir.ImagesDir()); err != nil {
+		logger.Warn("deleting partial downloads failed; they use disk space until the next restart", "err", err)
+	}
 
 	clients, distinctClients, err := buildClients(cfg)
 	if err != nil {
@@ -539,16 +545,15 @@ func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, d
 	}
 }
 
-// liveKeepSets snapshots live slot statuses into the image-bundle keep-set
-// (by image+digest) and the runner-tarball keep-set (by RunnerVersion),
-// protecting the latter against concurrent prune via
-// images.ProtectActiveTarballs — including a tarball whose download is in
-// flight but whose RunnerVersion has not been published to slot status yet
-// (the tarball ensure completes before Ensure returns, so there is a window
-// where the tarball is cached but the slot still shows RunnerVersion="").
-// runPrune calls this once for the plan-phase snapshot and, on apply, again
-// immediately before deleting — the two snapshots must use identical
-// protection semantics, which is why this is the one place that builds them.
+// liveKeepSets reads each slot's status and returns what prune must keep: the
+// image bundles, by image and digest, and the runner tarballs, by RunnerVersion.
+// A slot publishes RunnerVersion only after Ensure returns, so its tarball isn't
+// protected while Ensure pulls the image. If prune deletes the tarball during the
+// pull, the slot fails at CLONE, and its next cycle downloads the tarball again.
+//
+// runPrune calls this once for the plan and, on apply, again immediately before
+// deleting. Both calls must build the sets the same way, so only this function
+// builds them.
 func liveKeepSets(slots []*statemachine.Slot, dir home.Dir) (keepPaths, protectTarballs map[string]bool) {
 	keepPaths = map[string]bool{}
 	protectTarballs = map[string]bool{}
@@ -561,7 +566,6 @@ func liveKeepSets(slots []*statemachine.Slot, dir home.Dir) (keepPaths, protectT
 			protectTarballs[st.RunnerVersion] = true
 		}
 	}
-	images.ProtectActiveTarballs(protectTarballs)
 	return keepPaths, protectTarballs
 }
 
@@ -685,7 +689,7 @@ func runPrune(ctx context.Context, apply bool, slots []*statemachine.Slot, dir h
 				}
 				return !liveKeep[it.Path] && !freshReferenced[it.Path]
 			case "runner-tarball":
-				return !liveTarball[strings.TrimSuffix(filepath.Base(it.Path), ".partial")]
+				return !liveTarball[filepath.Base(it.Path)]
 			}
 			return true
 		})

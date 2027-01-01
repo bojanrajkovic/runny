@@ -1170,9 +1170,88 @@ func TestOperatorRecycle(t *testing.T) {
 	}
 }
 
-// TestEndingMaxIdle pins that the routine max_idle recycle is its own benign
-// ending. The short MaxIdle stays under heldListening's 10-minute reset, so
-// the benign classification is what holds the streak at zero here.
+func TestClassifyEnding(t *testing.T) {
+	recycled := fmt.Errorf("%w: image bump", errOperatorRecycle)
+	plain := errors.New("runner exited")
+
+	tests := []struct {
+		name       string
+		ok         bool
+		failErr    error
+		cause      error
+		shutdown   bool
+		want       cycle.Ending
+		wantBenign bool
+	}{
+		{name: "success", ok: true, want: cycle.EndingSuccess},
+		{name: "success during shutdown", ok: true, cause: context.Canceled, shutdown: true, want: cycle.EndingSuccess},
+		{name: "recycle in the cancel cause", failErr: context.Canceled, cause: recycled, want: cycle.EndingRecycle, wantBenign: true},
+		{name: "recycle in the cancel cause with another error", failErr: plain, cause: recycled, want: cycle.EndingRecycle, wantBenign: true},
+		{name: "recycle in the cycle's error", failErr: recycled, want: cycle.EndingRecycle, wantBenign: true},
+		{name: "recycle during shutdown", failErr: recycled, cause: context.Canceled, shutdown: true, want: cycle.EndingRecycle, wantBenign: true},
+		{name: "idle limit", failErr: fmt.Errorf("%w (24h)", errMaxIdle), want: cycle.EndingMaxIdle, wantBenign: true},
+		{name: "idle limit during shutdown", failErr: errMaxIdle, cause: context.Canceled, shutdown: true, want: cycle.EndingMaxIdle, wantBenign: true},
+		{name: "debug hold expired", failErr: errDebugExpired, want: cycle.EndingFailure, wantBenign: true},
+		{name: "debug hold expired during shutdown", failErr: errDebugExpired, cause: context.Canceled, shutdown: true, want: cycle.EndingFailure, wantBenign: true},
+		{name: "job raced the debug freeze", failErr: errDebugRacedJob, want: cycle.EndingFailure, wantBenign: true},
+		{name: "job raced the debug freeze during shutdown", failErr: errDebugRacedJob, cause: context.Canceled, shutdown: true, want: cycle.EndingFailure, wantBenign: true},
+		{name: "plain error during shutdown", failErr: plain, cause: context.Canceled, shutdown: true, want: cycle.EndingShutdown, wantBenign: true},
+		{name: "plain error", failErr: plain, want: cycle.EndingFailure},
+		{name: "debug key injection failed", failErr: errDebugInjectFailed, want: cycle.EndingFailure},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, benign := classifyEnding(tt.ok, tt.failErr, tt.cause, tt.shutdown)
+			if got != tt.want || benign != tt.wantBenign {
+				t.Errorf("classifyEnding = (%q, benign %v), want (%q, benign %v)", got, benign, tt.want, tt.wantBenign)
+			}
+		})
+	}
+}
+
+// This test checks the failure count and the failure text in the status.
+// TestStopFailureWedgesSlot checks that a wedged slot parks.
+func TestFinishCycleFailureCount(t *testing.T) {
+	failure := &cycle.Failure{State: string(StateListening), Error: "runner exited"}
+	longIdle := []cycle.StateRecord{{
+		State: string(StateListening), Entered: time.Now().Add(-11 * time.Minute), Left: time.Now(),
+	}}
+
+	tests := []struct {
+		name            string
+		end             cycleEnd
+		rec             cycle.Record
+		wantFailures    uint32
+		wantLastFailure string
+	}{
+		{"success resets the count", endedSuccess, cycle.Record{Result: cycle.ResultSuccess}, 0, ""},
+		{"benign ending leaves the count unchanged", endedBenign, cycle.Record{Result: cycle.ResultFailure, Failure: failure}, 2, "BOOT: old"},
+		{"failure after 11 idle minutes adds one", endedFailed, cycle.Record{Result: cycle.ResultFailure, Failure: failure, States: longIdle}, 3, "LISTENING: runner exited"},
+		{"wedged guest adds one", endedWedged, cycle.Record{Result: cycle.ResultFailure, Failure: failure}, 3, "LISTENING: runner exited"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.slot.cell.failures = 2
+			h.slot.cell.status.LastFailure = "BOOT: old"
+			tt.rec.CycleID = cycle.NewID()
+			tt.rec.Started = time.Now()
+
+			h.slot.finishCycle(&tt.rec, tt.end)
+
+			st := h.slot.Status()
+			if st.ConsecutiveFailures != tt.wantFailures || h.slot.cell.failureCount() != tt.wantFailures {
+				t.Errorf("failures = %d in status and %d in the slot, want %d", st.ConsecutiveFailures, h.slot.cell.failureCount(), tt.wantFailures)
+			}
+			if st.LastFailure != tt.wantLastFailure {
+				t.Errorf("LastFailure = %q, want %q", st.LastFailure, tt.wantLastFailure)
+			}
+		})
+	}
+}
+
+// When a runner reaches max_idle, the cycle record's ending is "max_idle" and
+// the failure count doesn't change.
 func TestEndingMaxIdle(t *testing.T) {
 	h := newHarness(t, func(c *home.Config) {
 		c.Limits.MaxIdle = home.Duration(50 * time.Millisecond)
@@ -1229,82 +1308,31 @@ func TestEndingShutdown(t *testing.T) {
 	}
 }
 
-// TestEndingDebugExpiryBeatsShutdown pins the classification precedence when
-// a daemon shutdown lands during teardown of a cycle whose DEBUG hold already
-// expired: failErr was fixed at errDebugExpired before the shutdown arrived,
-// so the record keeps Ending "failure" (whose verdict carries the expiry
-// text) instead of being relabeled "shutdown".
-func TestEndingDebugExpiryBeatsShutdown(t *testing.T) {
+// When a debug hold expires, the cycle record's failure text includes "debug
+// hold expired" and the failure count doesn't change.
+func TestDebugHoldExpiryIsBenign(t *testing.T) {
 	h := newHarness(t, nil)
 	h.images.maxCalls = 1
-	cancel := h.reachListening(t)
-
-	// Deterministic mid-teardown shutdown: after DEBUG, the only RemoveAll
-	// is teardown's clone removal, which runs before the classification.
-	h.setRemoveAll(func(path string) error {
-		cancel()
-		return os.RemoveAll(path)
-	})
+	h.reachListening(t)
 
 	if r := h.debugCmd(t, func(c *Command) { c.Hold = 50 * time.Millisecond }); r.Err != nil {
 		t.Fatalf("freeze: %v", r.Err)
 	}
 	h.waitState(t, StateDebug)
-	<-h.runDone
-
-	recs := h.records(t)
-	if len(recs) != 1 {
-		t.Fatalf("got %d records, want 1", len(recs))
+	if st := h.waitState(t, StateBackoff); st.ConsecutiveFailures != 0 {
+		t.Errorf("failures = %d after an expired debug hold, want 0", st.ConsecutiveFailures)
 	}
-	rec := recs[0]
-	// Precondition: the cycle really ended on the expiry, not something else.
+
+	rec := h.jobRecord(t)
 	if rec.Failure == nil || !strings.Contains(rec.Failure.Error, "debug hold expired") {
-		t.Fatalf("failure = %+v, want the debug expiry", rec.Failure)
-	}
-	if rec.Ending != cycle.EndingFailure {
-		t.Errorf("Ending = %q, want %q — the expiry ended this cycle before the shutdown arrived", rec.Ending, cycle.EndingFailure)
+		t.Errorf("Failure = %+v, want the expired hold", rec.Failure)
 	}
 }
 
-// TestEndingDebugRacedJobBeatsShutdown pins the branch's other sentinel: a
-// job that raced the LISTENING freeze and died with the verified kill,
-// followed by a shutdown during teardown, keeps Ending "failure" for the
-// same reason as the expiry above.
-func TestEndingDebugRacedJobBeatsShutdown(t *testing.T) {
-	h := newHarness(t, nil)
-	h.images.maxCalls = 1
-	h.guest.stopSayMarker = "Running job: raced"
-	cancel := h.reachListening(t)
-
-	h.setRemoveAll(func(path string) error {
-		cancel()
-		return os.RemoveAll(path)
-	})
-
-	if r := h.debugCmd(t, nil); r.Err == nil || !strings.Contains(r.Err.Error(), "killed by the freeze") {
-		t.Fatalf("want the raced-kill refusal, got %v", r.Err)
-	}
-	<-h.runDone
-
-	recs := h.records(t)
-	if len(recs) != 1 {
-		t.Fatalf("got %d records, want 1", len(recs))
-	}
-	rec := recs[0]
-	if rec.Failure == nil || !strings.Contains(rec.Failure.Error, "job raced the debug freeze") {
-		t.Fatalf("failure = %+v, want the raced-job kill", rec.Failure)
-	}
-	if rec.Ending != cycle.EndingFailure {
-		t.Errorf("Ending = %q, want %q", rec.Ending, cycle.EndingFailure)
-	}
-}
-
-// TestEndingPlainFailureBeatsShutdown pins the same precedence for a plain
-// failure: a runner that dies on its own seals the cycle's fate before
-// teardown starts, so a shutdown landing during teardown must not relabel
-// the record "shutdown" (hiding a real health signal), nor exempt it from
-// the failure streak as benign.
-func TestEndingPlainFailureBeatsShutdown(t *testing.T) {
+// When a runner exits while idle, the cycle record's ending is "failure" and
+// the slot adds one to its failure count, even if the daemon starts to shut
+// down during teardown.
+func TestRunnerExitBeforeShutdownIsFailure(t *testing.T) {
 	h := newHarness(t, nil)
 	h.images.maxCalls = 1
 	cancel := h.reachListening(t)
@@ -1353,64 +1381,6 @@ func teardownRecord(t *testing.T, r *cycle.Record) cycle.StateRecord {
 // gap. The warn is non-fatal — it must not escalate the slot's failure
 // streak, since the local destruction succeeded and the orphan self-heals on
 // the next cold-start sweep.
-// TestEndingSuccess pins that a clean cycle records Ending "success" — the
-// baseline every other ending class is judged against.
-func TestEndingSuccess(t *testing.T) {
-	h := newHarness(t, nil)
-	cancel := h.start(t)
-	_ = cancel
-
-	h.waitState(t, StateProvision)
-	h.proc.say(markerListening)
-	h.waitState(t, StateListening)
-	h.proc.say("Running job: build")
-	h.waitState(t, StateJob)
-	h.proc.say("Job build completed with result: Succeeded")
-	h.proc.exit(0)
-	h.waitState(t, StateTeardown)
-	h.waitState(t, StateBackoff)
-	cancel()
-	<-h.runDone
-
-	var rec *cycle.Record
-	for _, r := range h.records(t) {
-		if r.Result == cycle.ResultSuccess {
-			rec = r
-			break
-		}
-	}
-	if rec == nil {
-		t.Fatal("no success record")
-	}
-	if rec.Ending != cycle.EndingSuccess {
-		t.Errorf("Ending = %q, want %q", rec.Ending, cycle.EndingSuccess)
-	}
-}
-
-// TestEndingFailure pins that a per-state failure (not operator- or
-// shutdown-caused) records Ending "failure" — distinguishable from a benign
-// recycle/shutdown even though Result is "failure" in both cases.
-func TestEndingFailure(t *testing.T) {
-	h := newHarness(t, nil)
-	h.vmF.machine.ip = "" // lease never arrives → AWAIT_IP deadline
-	cancel := h.start(t)
-	_ = cancel
-
-	h.waitState(t, StateAwaitIP)
-	h.waitState(t, StateTeardown)
-	h.waitState(t, StateBackoff)
-	cancel()
-
-	recs := h.records(t)
-	rec := recs[0]
-	if rec.Result != cycle.ResultFailure {
-		t.Fatalf("result = %s", rec.Result)
-	}
-	if rec.Ending != cycle.EndingFailure {
-		t.Errorf("Ending = %q, want %q", rec.Ending, cycle.EndingFailure)
-	}
-}
-
 func TestTeardownRecordsFailedCleanupsAsWarn(t *testing.T) {
 	h := newHarness(t, nil)
 	h.gh.deleteErr = errors.New("github 500")
@@ -2542,6 +2512,9 @@ func TestDebugRacedKillInPostKillDrainIsBenignNoDeleteRunner(t *testing.T) {
 	if bk.ConsecutiveFailures != 0 {
 		t.Errorf("a raced-kill cycle is benign; failures=%d", bk.ConsecutiveFailures)
 	}
+	if rec := h.jobRecord(t); rec.Failure == nil || !strings.Contains(rec.Failure.Error, "job raced the debug freeze") {
+		t.Errorf("Failure = %+v, want the raced job", rec.Failure)
+	}
 	// The load-bearing assertion: jobRan=true, so teardown's !jobRan gate keeps
 	// DeleteRunner from firing against a GitHub-busy runner.
 	if len(h.gh.deleted) != 0 {
@@ -2803,9 +2776,6 @@ func TestDebugRecycleFromDebugIsBenign(t *testing.T) {
 	h.slot.Command(Command{Kind: CmdRecycle, Reason: "done debugging"})
 	h.waitState(t, StateTeardown)
 	st := h.waitState(t, StateBackoff)
-	// A LISTENING freeze with a brief hold and a benign exit: the streak does
-	// not increment (heldListening is false for <10min, but errDebugExpired /
-	// recycle are benign).
 	if st.ConsecutiveFailures != 0 {
 		t.Errorf("recycle from DEBUG should be benign; failures=%d", st.ConsecutiveFailures)
 	}
@@ -3050,41 +3020,6 @@ func TestPostJobDrainTimeoutForceClosesNoWait(t *testing.T) {
 	h.waitState(t, StateTeardown)
 }
 
-func TestDebugHeldAfterJobOKResetsStreak(t *testing.T) {
-	// §8: a DELIVERED job followed by a benign hold resets the streak via
-	// debugHeldAfterJobOK — distinct from the heldListening (≥10-min idle)
-	// path. The fixture has NO ≥10-min LISTENING record, so the reset can only
-	// come from the JOB-OK + DEBUG-record carve-out.
-	h := newHarness(t, func(c *home.Config) {
-		c.Limits.MaxJobDuration = home.Duration(10 * time.Second)
-	})
-	h.images.maxCalls = 1
-	// Seed a failing streak so a reset is observable.
-	h.slot.cell.mu.Lock()
-	h.slot.cell.failures = 3
-	h.slot.cell.mu.Unlock()
-	cancel := h.reachJobArmed(t)
-	defer cancel()
-
-	// Job completes → armed → DEBUG. The hold then expires benignly.
-	h.proc.say("Job build completed with result: Succeeded")
-	h.proc.exit(0)
-	h.waitState(t, StateDebug)
-	h.slot.Command(Command{Kind: CmdRecycle, Reason: "done"})
-	h.waitState(t, StateTeardown)
-	bk := h.waitState(t, StateBackoff)
-	if bk.ConsecutiveFailures != 0 {
-		t.Errorf("delivered job + benign hold must reset the streak; failures=%d", bk.ConsecutiveFailures)
-	}
-	rec := h.jobRecord(t)
-	if !debugHeldAfterJobOK(rec) {
-		t.Error("debugHeldAfterJobOK(rec) = false; the reset must come from the JOB-OK + DEBUG carve-out")
-	}
-	if heldListening(rec) {
-		t.Error("fixture unexpectedly has a ≥10-min LISTENING record; the reset must be debugHeldAfterJobOK, not heldListening")
-	}
-}
-
 // --- debug session recording ---
 
 // TestStripTerminalCodes: ANSI sequences and CR+LF are removed; plain text is
@@ -3191,80 +3126,9 @@ func TestDebugSessionNotPulledWithoutLandedKey(t *testing.T) {
 	}
 }
 
-// --- streak-accounting carve-out unit tests (decisions 18, 20, §8) ---
-// These pin the decided semantics with hand-built records: the runtime paths
-// above exercise the wiring, these pin the classification functions directly
-// (the ≥10-min LISTENING window is impractical to produce at test runtime).
-
-func jobRec(outcome cycle.Outcome) cycle.StateRecord {
-	return cycle.StateRecord{State: string(StateJob), Entered: time.Now().Add(-time.Minute), Left: time.Now(), Outcome: outcome}
-}
-
-func longListeningRec() cycle.StateRecord {
-	return cycle.StateRecord{State: string(StateListening), Entered: time.Now().Add(-11 * time.Minute), Left: time.Now(), Outcome: cycle.OutcomeOK}
-}
-
-func debugRec() cycle.StateRecord {
-	return cycle.StateRecord{State: string(StateDebug), Entered: time.Now().Add(-time.Minute), Left: time.Now(), Outcome: cycle.OutcomeOK}
-}
-
-func TestStreakCarveOuts(t *testing.T) {
-	listeningErr := cycle.InjectedKey{Outcome: "error", State: string(StateListening)}
-	jobErr := cycle.InjectedKey{Outcome: "error", State: string(StateJob)}
-
-	tests := []struct {
-		name              string
-		rec               *cycle.Record
-		wantInjectFailed  bool
-		wantDebugHeldOK   bool
-		wantHeldListening bool
-	}{
-		{
-			name:            "job OK + DEBUG record resets via debugHeldAfterJobOK",
-			rec:             &cycle.Record{States: []cycle.StateRecord{jobRec(cycle.OutcomeOK), debugRec()}},
-			wantDebugHeldOK: true,
-		},
-		{
-			name: "job OK without a DEBUG record does NOT reset via debugHeldAfterJobOK",
-			rec:  &cycle.Record{States: []cycle.StateRecord{jobRec(cycle.OutcomeOK)}},
-		},
-		{
-			name: "failed DEBUG entry (no DEBUG StateRecord) stays out of the reset arm",
-			rec:  &cycle.Record{States: []cycle.StateRecord{jobRec(cycle.OutcomeOK)}},
-			// no DEBUG record → debugHeldAfterJobOK false even though job OK.
-		},
-		{
-			name:              "LISTENING install failure counts WITH a ≥10-min record (heldListening carve-out)",
-			rec:               &cycle.Record{States: []cycle.StateRecord{longListeningRec()}, InjectedKeys: []cycle.InjectedKey{listeningErr}},
-			wantInjectFailed:  true, // injectionFailed overrides the heldListening reset
-			wantHeldListening: true,
-		},
-		{
-			name: "mid-job install failure does NOT count (injectionFailed narrowed to State!=JOB)",
-			rec:  &cycle.Record{States: []cycle.StateRecord{jobRec(cycle.OutcomeError)}, InjectedKeys: []cycle.InjectedKey{jobErr}},
-			// wantInjectFailed stays false: a JOB-state error is not a health signal.
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := injectionFailed(tt.rec); got != tt.wantInjectFailed {
-				t.Errorf("injectionFailed = %v, want %v", got, tt.wantInjectFailed)
-			}
-			if got := debugHeldAfterJobOK(tt.rec); got != tt.wantDebugHeldOK {
-				t.Errorf("debugHeldAfterJobOK = %v, want %v", got, tt.wantDebugHeldOK)
-			}
-			if got := heldListening(tt.rec); got != tt.wantHeldListening {
-				t.Errorf("heldListening = %v, want %v", got, tt.wantHeldListening)
-			}
-		})
-	}
-}
-
-func TestMidJobInstallFailureDoesNotCountStreak(t *testing.T) {
-	// Decision 18: a mid-job install failure followed by a job that FAILS counts
-	// the job's failure but NOT the injection — injectionFailed is narrowed to
-	// State != JOB, so it keeps the streak from double-counting the operator's
-	// errored attempt. Here the job then SUCCEEDS, so the streak resets entirely.
+// If a key install fails during a job and the job then completes, the cycle
+// still succeeds. The record lists the operator's key.
+func TestMidJobInstallFailureDoesNotCount(t *testing.T) {
 	h := newHarness(t, func(c *home.Config) {
 		c.Limits.MaxJobDuration = home.Duration(10 * time.Second)
 	})
@@ -3287,8 +3151,6 @@ func TestMidJobInstallFailureDoesNotCountStreak(t *testing.T) {
 	if h.slot.Status().DebugHoldArmed {
 		t.Error("a failed install must not arm")
 	}
-	// The job then succeeds: the cycle is a SUCCESS, streak resets to 0, and the
-	// errored JOB-state injection never counted.
 	h.proc.say("Job build completed with result: Succeeded")
 	h.proc.exit(0)
 	h.waitState(t, StateTeardown)
@@ -3297,10 +3159,6 @@ func TestMidJobInstallFailureDoesNotCountStreak(t *testing.T) {
 		t.Errorf("a successful job after a mid-job install failure must reset; failures=%d", bk.ConsecutiveFailures)
 	}
 	rec := h.jobRecord(t)
-	if injectionFailed(rec) {
-		t.Error("a JOB-state install error must NOT register as injectionFailed (decision 18)")
-	}
-	// The contamination is still on the record.
 	if rec.Job == nil || len(rec.Job.OperatorKeys) != 1 {
 		t.Errorf("attempted mid-job contamination missing from Job.OperatorKeys: %+v", rec.Job)
 	}

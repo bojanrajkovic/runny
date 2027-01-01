@@ -1086,6 +1086,9 @@ func (c *run) midJobInject(ctx context.Context, cmd Command) {
 	// running a command in the guest. After a failed install, a retry runs the
 	// install again (decision 18).
 	if c.keyInstalledThisCycle(fp) {
+		// A plain recycle disarms the hold and leaves the key in the guest, so
+		// this branch has to arm the hold again.
+		c.arm.armed = true
 		c.arm.hold = cmd.Hold
 		c.appendAudit(ctx, cycle.InjectedKey{
 			Fingerprint: fp, Comment: cmd.Comment, Injected: time.Now(), Reason: cmd.Reason,

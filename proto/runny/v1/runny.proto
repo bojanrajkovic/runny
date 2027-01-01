@@ -227,9 +227,9 @@ message GetStatusResponse {
   string draining = 4;
   // The daemon's worst-case synchronous wait for an InjectDebugKey call,
   // derived from config (reconcile_interval + secure_ssh). A client issuing
-  // `debug` must set its own deadline to at least this — otherwise on a host
-  // with raised deadlines the daemon outlives the client, and the operator is
-  // told "nothing was injected" while the key is actually installed.
+  // `debug` must set its own deadline to at least this. Otherwise, the client
+  // can give up before the daemon replies, and the operator doesn't learn
+  // whether the key was installed.
   google.protobuf.Duration inject_handler_wait = 5;
   // Monotonic wire-contract version, bumped when the daemon gains a feature a
   // client must detect before relying on it. A daemon at version 2 or

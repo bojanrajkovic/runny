@@ -326,11 +326,10 @@ func (s *Server) snapshot() *runnyv1.GetStatusResponse {
 	if s.LocalNetworkGrantFn != nil {
 		resp.LocalNetworkGrant = s.LocalNetworkGrantFn()
 	}
-	// The config-derived InjectDebugKey wait, so `runnyctl debug` can size its
-	// client deadline to outlast the daemon (else a timeout lies).
+	// Report how long InjectDebugKey waits, so `runnyctl debug` can set a
+	// longer deadline.
 	if s.Config != nil {
-		_, handlerWait := s.injectBounds()
-		resp.InjectHandlerWait = durationpb.New(handlerWait)
+		resp.InjectHandlerWait = durationpb.New(s.injectBounds())
 	}
 	for _, slot := range s.Slots {
 		resp.Slots = append(resp.Slots, statusToProto(slot.Status()))
@@ -338,16 +337,13 @@ func (s *Server) snapshot() *runnyv1.GetStatusResponse {
 	return resp
 }
 
-// injectBounds derives the InjectDebugKey timing from config: queueBound is the
-// FSM's worst-case dequeue latency (one in-flight reconcile), handlerWait the
-// daemon's total synchronous wait (dequeue + per-command work + slack). Exposed
-// on GetStatus so a client waits at least handlerWait — a shorter client
-// deadline on a host with raised reconcile_interval/secure_ssh makes the daemon
-// outlive the client and report "nothing injected" while the key installs.
-func (s *Server) injectBounds() (queueBound, handlerWait time.Duration) {
-	queueBound = s.Config.Limits.ReconcileInterval.D() + 5*time.Second
-	serviceBound := 3*s.Config.Deadlines.SecureSSH.D() + 10*time.Second
-	return queueBound, queueBound + serviceBound + 5*time.Second
+// injectBounds returns how long InjectDebugKey waits for the slot's reply.
+// The slot may have to finish a reconcile before it handles the command, so the
+// wait includes one reconcile, the work in the guest, and some slack. GetStatus
+// reports the wait so that a client can set a longer deadline and receive the
+// reply.
+func (s *Server) injectBounds() time.Duration {
+	return s.Config.Limits.ReconcileInterval.D() + 3*s.Config.Deadlines.SecureSSH.D() + 20*time.Second
 }
 
 func (s *Server) GetStatus(ctx context.Context, _ *runnyv1.GetStatusRequest) (*runnyv1.GetStatusResponse, error) {
@@ -739,7 +735,6 @@ func (s *Server) InjectDebugKey(ctx context.Context, req *runnyv1.InjectDebugKey
 	// reach a guest shell.
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
 	fp := ssh.FingerprintSHA256(pub)
-	queueBound, handlerWait := s.injectBounds()
 
 	// The operator identity for the audit trail: the kernel-authenticated
 	// peer identity (never client-supplied), and its username resolved
@@ -763,7 +758,7 @@ func (s *Server) InjectDebugKey(ctx context.Context, req *runnyv1.InjectDebugKey
 		Kind: statemachine.CmdDebugKey, Reason: req.GetReason(),
 		PubKey: line, Fingerprint: fp, Comment: comment, Hold: hold,
 		CycleID: st.CycleID, SeenState: st.State, // both pins from the same read
-		Expires: time.Now().Add(queueBound), Reply: reply,
+		Reply:       reply,
 		OperatorUID: operatorUID, OperatorSID: operatorSID, OperatorUser: operatorUser,
 	}) {
 		return nil, status.Errorf(codes.Unavailable, "slot %s is not accepting commands", slot.Name())
@@ -772,9 +767,10 @@ func (s *Server) InjectDebugKey(ctx context.Context, req *runnyv1.InjectDebugKey
 	select {
 	case <-ctx.Done():
 		return nil, status.FromContextError(ctx.Err()).Err()
-	case <-time.After(handlerWait):
-		return nil, status.Error(codes.DeadlineExceeded,
-			"no response from the slot; nothing was injected and this request has expired — re-run debug")
+	case <-time.After(s.injectBounds()):
+		return nil, status.Errorf(codes.DeadlineExceeded,
+			"slot %s didn't reply in time and may still install the key; "+
+				"to check, run `runnyctl status` and look for DEBUG or \"debug hold armed\"", slot.Name())
 	case r := <-reply:
 		if r.Err != nil {
 			return nil, status.Error(codes.FailedPrecondition, r.Err.Error())

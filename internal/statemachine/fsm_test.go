@@ -199,8 +199,6 @@ type fakeGuest struct {
 	installErrSeq []error
 	installCalls  int
 	installedKeys []string
-	redialErr     error
-	redialCalls   int
 
 	// PullDebugSession seam.
 	sessionLog    []byte
@@ -309,13 +307,6 @@ func (g *fakeGuest) sessionPulledOnce() bool {
 	return g.sessionPulled
 }
 
-func (g *fakeGuest) Redial(ctx bounded.Context) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.redialCalls++
-	return g.redialErr
-}
-
 func (g *fakeGuest) stops() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -326,12 +317,6 @@ func (g *fakeGuest) installs() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.installCalls
-}
-
-func (g *fakeGuest) redials() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.redialCalls
 }
 
 type fakeDialer struct {
@@ -2167,7 +2152,6 @@ func (h *harness) debugCmd(t *testing.T, mutate func(*Command)) DebugKeyReply {
 		Hold:        time.Hour,
 		CycleID:     st.CycleID,
 		SeenState:   st.State,
-		Expires:     time.Now().Add(time.Minute),
 		Reply:       reply,
 	}
 	if mutate != nil {
@@ -2522,21 +2506,6 @@ func TestDebugRacedKillInPostKillDrainIsBenignNoDeleteRunner(t *testing.T) {
 	}
 }
 
-func TestDebugExpiredCommandRejected(t *testing.T) {
-	h := newHarness(t, nil)
-	h.images.maxCalls = 1
-	cancel := h.reachListening(t)
-	defer cancel()
-
-	r := h.debugCmd(t, func(c *Command) { c.Expires = time.Now().Add(-time.Second) })
-	if r.Err == nil || !strings.Contains(r.Err.Error(), "expired") {
-		t.Fatalf("want expired rejection, got %v", r.Err)
-	}
-	if h.guest.installs() != 0 {
-		t.Error("an expired command must not touch the guest")
-	}
-}
-
 func TestDebugStaleCycleRejected(t *testing.T) {
 	h := newHarness(t, nil)
 	h.images.maxCalls = 1
@@ -2740,7 +2709,7 @@ func TestMidJobSeenStateMismatchRefused(t *testing.T) {
 	}
 }
 
-func TestMidJobGuestUnreachableNoRedial(t *testing.T) {
+func TestMidJobUnreachableGuestLeavesJobAlone(t *testing.T) {
 	h := newHarness(t, func(c *home.Config) {
 		c.Limits.MaxJobDuration = home.Duration(10 * time.Second)
 	})
@@ -2758,8 +2727,40 @@ func TestMidJobGuestUnreachableNoRedial(t *testing.T) {
 	if r.Err == nil {
 		t.Fatal("want unreachable error")
 	}
-	if h.guest.redials() != 0 {
-		t.Errorf("Redial called mid-job (%d); decision 18 forbids it", h.guest.redials())
+	if st := h.slot.Status(); st.State != StateJob || st.DebugHoldArmed || len(st.Job.OperatorKeys) != 0 {
+		t.Errorf("status = %+v, want JOB with no armed hold and no operator key", st)
+	}
+	if h.guest.stops() != 0 {
+		t.Errorf("StopRunner called %d times during the job, want 0", h.guest.stops())
+	}
+}
+
+// When runnyd can't reach the guest to add a key, the hold continues and its
+// end time stays the same.
+func TestDebugHoldContinuesWhenGuestUnreachable(t *testing.T) {
+	h := newHarness(t, nil)
+	h.images.maxCalls = 1
+	h.guest.installErrSeq = []error{nil, fmt.Errorf("dial: %w", ErrGuestUnreachable)}
+	cancel := h.reachListening(t)
+	defer cancel()
+
+	if r := h.debugCmd(t, nil); r.Err != nil {
+		t.Fatalf("freeze: %v", r.Err)
+	}
+	before := h.waitState(t, StateDebug)
+	r := h.debugCmd(t, func(c *Command) {
+		c.Fingerprint = "SHA256:second"
+		c.Hold = 2 * time.Hour
+	})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "hold unchanged") {
+		t.Fatalf("err = %v, want it to contain \"hold unchanged\"", r.Err)
+	}
+	if h.guest.installs() != 2 {
+		t.Errorf("installs = %d, want 2 (one per command)", h.guest.installs())
+	}
+	after := h.slot.Status()
+	if after.State != StateDebug || !after.DebugHoldExpires.Equal(before.DebugHoldExpires) {
+		t.Errorf("status = %s until %v, want DEBUG until %v", after.State, after.DebugHoldExpires, before.DebugHoldExpires)
 	}
 }
 

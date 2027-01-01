@@ -88,19 +88,15 @@ var errMaxIdle = errors.New("max idle reached")
 var (
 	// errDebugExpired: a DEBUG hold ran out — benign for backoff.
 	errDebugExpired = errors.New("debug hold expired")
-	// errCmdExpired is the operator-facing reply for a stranded debug command;
-	// one value so the wording can't drift between the states that reject it.
-	errCmdExpired = errors.New("command expired; nothing was injected")
 	// errDebugRacedJob: a job was assigned during the LISTENING freeze and
 	// died with the verified kill — benign, operator-caused.
 	errDebugRacedJob = errors.New("job raced the debug freeze")
 	// errDebugInjectFailed: a freeze or hold-entry touched the guest and
 	// failed, or death could not be proven — this counts toward the streak.
 	errDebugInjectFailed = errors.New("debug key injection failed")
-	// ErrGuestUnreachable: the guest seam proved the command never reached
-	// the guest (a session-open failure). internal/guest wraps sshx's
-	// ErrSessionOpen with it; mid-job, it means "nothing was sent" so the job
-	// is untouched and the slot is not redialed (decision 18).
+	// ErrGuestUnreachable: internal/guest couldn't connect to the guest over
+	// SSH, so the command never ran. If a step fails after the connection opens,
+	// internal/guest returns a different error, because the command may have run.
 	ErrGuestUnreachable = errors.New("guest unreachable")
 )
 
@@ -178,16 +174,12 @@ type Guest interface {
 	// the caller refuses the freeze/hold.
 	StopRunner(ctx bounded.Context) error
 	// InstallAuthorizedKey appends one authorized_keys line and proves it
-	// landed (a grep read-back). A session-open failure is wrapped with
-	// ErrGuestUnreachable (the command provably never reached the guest).
+	// landed (a grep read-back). It returns ErrGuestUnreachable when it can't
+	// connect to the guest.
 	InstallAuthorizedKey(ctx bounded.Context, line string) error
 	// HostKeys returns the pinned guest host keys in known_hosts form; empty
 	// when the guest is unhardened (ssh_hardening: off).
 	HostKeys() []string
-	// Redial re-establishes the session after transport death (a guest
-	// reboot). NEVER called during JOB — it closes the client carrying the
-	// running proc (decision 18).
-	Redial(ctx bounded.Context) error
 	Close() error
 }
 
@@ -253,7 +245,6 @@ type Command struct {
 	Hold        time.Duration      // validated server-side; <=0 never reaches the FSM
 	CycleID     string             // the cycle the operator saw; consumers reject a mismatch
 	SeenState   State              // the state the operator saw (consent pin, decision 15)
-	Expires     time.Time          // enqueue + queueBound; consumers reject a late dequeue
 	Reply       chan DebugKeyReply // buffered 1; replied via select/default
 	// OperatorUID/OperatorSID/OperatorUser identify the peer that issued
 	// this CmdDebugKey: the kernel-authenticated identity read server-side
@@ -297,13 +288,6 @@ func (c Command) reply(r DebugKeyReply) {
 	case c.Reply <- r:
 	default:
 	}
-}
-
-// expired reports whether a command was dequeued after its deadline — a
-// command stranded in a slot's queue with nobody left to serve it in time.
-// Zero Expires means the command carries no deadline (never expires).
-func (c Command) expired() bool {
-	return !c.Expires.IsZero() && time.Now().After(c.Expires)
 }
 
 // Status is the live snapshot the control surface renders.
@@ -508,8 +492,7 @@ func (s *Slot) backoffWait(ctx context.Context) error {
 	// here would otherwise race a zero backoff timer and reach this cycle's
 	// runCycle watcher, canceling a healthy boot (the stale-recycle class,
 	// §0); discarding it makes "recycle a slot that no longer exists" the
-	// no-op handleIdleCommand already treats it as. handleIdleCommand replies
-	// "expired" to an expired CmdDebugKey.
+	// no-op handleIdleCommand already treats it as.
 drain:
 	for {
 		select {
@@ -543,12 +526,6 @@ func (s *Slot) handleIdleCommand(cmd Command) {
 	case CmdRecycle:
 		// Nothing to recycle while idle.
 	case CmdDebugKey:
-		// No guest exists in BACKOFF. An expired command (the common stranded
-		// case) reads as expired; an unexpired one as the precise reason.
-		if cmd.expired() {
-			cmd.reply(DebugKeyReply{Err: errCmdExpired})
-			return
-		}
 		cmd.reply(DebugKeyReply{Err: errors.New("no guest exists in BACKOFF; key injection needs LISTENING, JOB, or DEBUG")})
 	}
 }

@@ -899,10 +899,11 @@ func TestRotateFailsLoudWhenPasswordSurvives(t *testing.T) {
 	}
 }
 
-// Redial failure (key never authorizes — non-default AuthorizedKeysFile,
-// StrictModes rejection) must leave the password session open for teardown's
-// post-mortem and name the step.
-func TestRotateRedialFailureKeepsPasswordSession(t *testing.T) {
+// When the reconnect fails because sshd never accepts the cycle key (a
+// non-default AuthorizedKeysFile or a StrictModes rejection), Rotate must leave
+// the password session open for teardown's post-mortem and return an error that
+// includes the failed step.
+func TestRotateReconnectFailureKeepsPasswordSession(t *testing.T) {
 	srv := newRotateServer(t)
 	srv.mu.Lock()
 	srv.failAuthorize = true
@@ -920,10 +921,10 @@ func TestRotateRedialFailureKeepsPasswordSession(t *testing.T) {
 		t.Fatal("Rotate succeeded with the key never authorized")
 	}
 	if !strings.Contains(err.Error(), "reconnecting with cycle key") {
-		t.Errorf("err = %v, want the redial step named", err)
+		t.Errorf("err = %v, want it to contain \"reconnecting with cycle key\"", err)
 	}
 	if _, _, err := g.(*Guest).c.Output(testCtx(t), "true"); err != nil {
-		t.Errorf("password session unusable after redial failure: %v", err)
+		t.Errorf("password session unusable after reconnect failure: %v", err)
 	}
 }
 
@@ -1192,26 +1193,5 @@ func TestInstallDebugKeyUsesLinuxRecorderOnLinuxGuest(t *testing.T) {
 	}
 	if !strings.Contains(script, `-c "$SSH_ORIGINAL_COMMAND" -e`) {
 		t.Errorf("linux guest missing util-linux -c flag form\nscript: %q", script)
-	}
-}
-
-// Redial re-establishes the keyed session against the retained config.
-func TestRedialSwapsClient(t *testing.T) {
-	srv := newRotateServer(t)
-	d := testDialer()
-	g, err := d.WaitFor(testCtx(t), srv.addr, "darwin")
-	if err != nil {
-		t.Fatalf("WaitFor: %v", err)
-	}
-	rg, err := d.Rotate(testCtx(t), srv.addr, g, "linux")
-	if err != nil {
-		t.Fatalf("Rotate: %v", err)
-	}
-	if err := rg.(*Guest).Redial(testCtx(t)); err != nil {
-		t.Fatalf("Redial: %v", err)
-	}
-	// The redialed (keyed, pinned) session still execs.
-	if err := rg.(*Guest).StopRunner(testCtx(t)); err != nil {
-		t.Errorf("exec over redialed session failed: %v", err)
 	}
 }

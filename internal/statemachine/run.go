@@ -182,11 +182,7 @@ func (c *run) runCycle(ctx context.Context) (*cycle.Record, cycleEnd) {
 				case CmdDebugKey:
 					// Boot-path states have no usable hardened guest yet:
 					// reply and do nothing.
-					if cmd.expired() {
-						cmd.reply(DebugKeyReply{Err: errCmdExpired})
-					} else {
-						cmd.reply(DebugKeyReply{Err: errors.New("slot is mid-boot; key injection needs LISTENING, JOB, or DEBUG")})
-					}
+					cmd.reply(DebugKeyReply{Err: errors.New("slot is mid-boot; key injection needs LISTENING, JOB, or DEBUG")})
 				}
 			}
 		}
@@ -804,16 +800,10 @@ func (c *run) watchJob(jctx, cctx context.Context) (bool, error) {
 
 // ---- debug-key injection ---------------------------------------
 
-// rejectStale replies and reports true if cmd is stale: expired in queue, or
-// aimed at a cycle other than this one (the operator's stale-CycleID consent
-// pin, decision 15). Every CmdDebugKey entry point past the boot-path states
-// shares this guard so the two staleness checks and their reply text can't
-// drift apart between freezeForDebug, midJobInject, and debugReArm.
+// rejectStale replies with an error and returns true if the operator sent cmd
+// to a different cycle (decision 15). Call it before running anything in the
+// guest.
 func (c *run) rejectStale(cmd Command) bool {
-	if cmd.expired() {
-		cmd.reply(DebugKeyReply{Err: errCmdExpired})
-		return true
-	}
 	if cmd.CycleID != "" && cmd.CycleID != c.rec.CycleID {
 		cmd.reply(DebugKeyReply{Err: fmt.Errorf("cycle %s already ended; nothing was injected", cmd.CycleID)})
 		return true
@@ -821,26 +811,11 @@ func (c *run) rejectStale(cmd Command) bool {
 	return false
 }
 
-// armedKey records ONE mid-job install attempt and whether it provably landed
-// (grep read-back ok). The `landed` bit is load-bearing: a retry of the same
-// fingerprint after an AMBIGUOUS error must NOT take the exec-free re-arm path
-// (decision 18's "an errored attempt never arms"). A naive []string would
-// conflate landed and errored installs.
-type armedKey struct {
-	fingerprint string
-	landed      bool // true iff InstallAuthorizedKey returned nil (read-back proven)
-}
-
 // debugArm is the per-cycle armed-hold state, owned by the FSM goroutine
 // (never escapes runJob/watchJob; no locking). In-memory only.
 type debugArm struct {
 	armed bool
 	hold  time.Duration // latest command wins
-	keys  []armedKey    // attempted this job, with per-attempt landed outcome
-}
-
-func (a *debugArm) landed(fp string) bool {
-	return slices.ContainsFunc(a.keys, func(k armedKey) bool { return k.fingerprint == fp && k.landed })
 }
 
 // writeAuditSidecar writes the cycle's InjectedKeys to the operator-access.json
@@ -1107,8 +1082,10 @@ func (c *run) midJobInject(ctx context.Context, cmd Command) {
 		return
 	}
 
-	// 1. RE-ARM (exec-free) ONLY for a PROVEN-LANDED key.
-	if c.arm.landed(fp) {
+	// 1. If an earlier install of this key succeeded, re-arm the hold without
+	// running a command in the guest. After a failed install, a retry runs the
+	// install again (decision 18).
+	if c.keyInstalledThisCycle(fp) {
 		c.arm.hold = cmd.Hold
 		c.appendAudit(ctx, cycle.InjectedKey{
 			Fingerprint: fp, Comment: cmd.Comment, Injected: time.Now(), Reason: cmd.Reason,
@@ -1127,8 +1104,8 @@ func (c *run) midJobInject(ctx context.Context, cmd Command) {
 		return
 	}
 
-	// 3. Install over the cycle's live session (a fresh channel; the runner
-	// proc and the job are untouched). cctx, NOT jctx (§3).
+	// 3. Install the key over a separate connection, so the install can't
+	// interrupt the runner proc or the job. Use cctx, NOT jctx (§3).
 	err := c.boundedGuest(ctx, secureSSH, func(bc bounded.Context) error {
 		return c.guest.InstallAuthorizedKey(bc, cmd.PubKey)
 	})
@@ -1137,20 +1114,16 @@ func (c *run) midJobInject(ctx context.Context, cmd Command) {
 		// 4. Success: arm.
 		c.arm.armed = true
 		c.arm.hold = cmd.Hold
-		c.arm.keys = append(c.arm.keys, armedKey{fingerprint: fp, landed: true})
 		c.recordOperatorKey(fp)
 		c.updateAudit(ctx, idx, "armed", "")
 		c.setArmedStatus(c.armedDetail(fp, c.arm.hold))
 		cmd.reply(c.armedReply())
 	case errors.Is(err, ErrGuestUnreachable):
-		// NO Redial (decision 18); record not-landed so a retry re-proves.
-		c.arm.keys = append(c.arm.keys, armedKey{fingerprint: fp, landed: false})
 		c.updateAudit(ctx, idx, "unreachable", err.Error())
 		cmd.reply(DebugKeyReply{Err: fmt.Errorf("guest session unreachable; nothing was injected and the job continues: %w", err)})
 	default:
 		// Ambiguous: the key may or may not have landed. Record contamination,
 		// do NOT arm, the job continues (decision 18).
-		c.arm.keys = append(c.arm.keys, armedKey{fingerprint: fp, landed: false})
 		c.recordOperatorKey(fp)
 		c.updateAudit(ctx, idx, "error", err.Error())
 		cmd.reply(DebugKeyReply{Err: fmt.Errorf("install failed (key state unknown); the job continues: %w", err)})
@@ -1269,19 +1242,15 @@ func (c *run) debugReArm(ctx context.Context, cmd Command,
 		return false
 	}
 
-	// NEW KEY: write-ahead, then install with a one-shot Redial retry.
+	// NEW KEY: write the pending audit entry, then install the key.
 	idx, ok := c.appendPending(ctx, cmd, StateDebug)
 	if !ok {
 		cmd.reply(DebugKeyReply{Err: errors.New("audit write failed; injection refused")})
 		return false
 	}
-	install := func(bc bounded.Context) error { return c.guest.InstallAuthorizedKey(bc, cmd.PubKey) }
-	err := c.boundedGuest(ctx, secureSSH, install)
-	if errors.Is(err, ErrGuestUnreachable) {
-		if rerr := c.boundedGuest(ctx, secureSSH, c.guest.Redial); rerr == nil {
-			err = c.boundedGuest(ctx, secureSSH, install)
-		}
-	}
+	err := c.boundedGuest(ctx, secureSSH, func(bc bounded.Context) error {
+		return c.guest.InstallAuthorizedKey(bc, cmd.PubKey)
+	})
 	switch {
 	case err == nil:
 		newUntil := reset()
@@ -1303,7 +1272,8 @@ func (c *run) debugReArm(ctx context.Context, cmd Command,
 }
 
 // keyInstalledThisCycle reports whether fp has an ok/armed/re-armed audit
-// entry this cycle — the DEBUG re-arm consults outcomes, not raw membership.
+// entry this cycle. A failed install also has an audit entry, so this checks
+// the outcome as well as the fingerprint.
 func (c *run) keyInstalledThisCycle(fp string) bool {
 	return slices.ContainsFunc(c.rec.InjectedKeys, func(k cycle.InjectedKey) bool {
 		return k.Fingerprint == fp && keyOutcomeLanded(k.Outcome)

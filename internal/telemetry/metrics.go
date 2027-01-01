@@ -109,10 +109,9 @@ func (m *metricsConsumer) emit(e obs.Event) {
 
 	switch e.Kind {
 	case obs.KindStepLeft:
-		// A zero Duration (a stray or legacy event) skips the histogram —
-		// the same no-fabricated-duration rule the entered-lookup miss used
-		// to produce.
-		if e.StepInfo != nil && e.StepInfo.Duration > 0 {
+		// Record every duration, because the state machine sets Duration on
+		// every StepLeft event.
+		if e.StepInfo != nil {
 			m.stepDuration.Record(ctx, e.StepInfo.Duration.Seconds(), metric.WithAttributes(
 				pool, attribute.String("step", e.Step),
 				attribute.String("outcome", string(e.StepInfo.Outcome)),
@@ -124,12 +123,8 @@ func (m *metricsConsumer) emit(e obs.Event) {
 			return
 		}
 		outcome := attribute.String("outcome", string(e.Job.Outcome))
-		// The job demonstrably ran even when its start was never seen: count
-		// unconditionally, record a duration only when one was stamped.
 		m.jobCount.Add(ctx, 1, metric.WithAttributes(pool, slot, outcome))
-		if e.Job.Duration > 0 {
-			m.jobDuration.Record(ctx, e.Job.Duration.Seconds(), metric.WithAttributes(pool, outcome))
-		}
+		m.jobDuration.Record(ctx, e.Job.Duration.Seconds(), metric.WithAttributes(pool, outcome))
 
 	case obs.KindActionEnded:
 		if e.Action == nil {

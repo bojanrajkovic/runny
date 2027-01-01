@@ -50,11 +50,9 @@ func (c *statusCell) notify(fns []func(Status), snap Status) {
 	}
 }
 
-// update runs mut under the lock and returns the resulting snapshot and
-// listener list. It does not itself notify: some callers broadcast the
-// result immediately, others deliberately don't (a value published moments
-// before the next setState's broadcast would otherwise double-fire).
-func (c *statusCell) update(mut func(*Status)) (Status, []func(Status)) {
+// update runs mut under the lock, releases the lock, and then calls every
+// listener with the new status. It returns that status.
+func (c *statusCell) update(mut func(*Status)) Status {
 	c.mu.Lock()
 	if mut != nil {
 		mut(&c.status)
@@ -62,23 +60,24 @@ func (c *statusCell) update(mut func(*Status)) (Status, []func(Status)) {
 	snap := c.status
 	fns := slices.Clone(c.onChange)
 	c.mu.Unlock()
-	return snap, fns
+	c.notify(fns, snap)
+	return snap
 }
 
-// setDetailIfChanged sets Detail and returns (snapshot, listeners, true) iff
-// detail differs from the current value, or (Status{}, nil, false) when it's
-// unchanged — a no-op detail update must not fire a spurious watch notify.
-func (c *statusCell) setDetailIfChanged(detail string) (Status, []func(Status), bool) {
+// setDetailIfChanged sets Detail to detail and calls every listener, unless the
+// two are already equal. It reports whether Detail changed.
+func (c *statusCell) setDetailIfChanged(detail string) bool {
 	c.mu.Lock()
 	if c.status.Detail == detail {
 		c.mu.Unlock()
-		return Status{}, nil, false
+		return false
 	}
 	c.status.Detail = detail
 	snap := c.status
 	fns := slices.Clone(c.onChange)
 	c.mu.Unlock()
-	return snap, fns, true
+	c.notify(fns, snap)
+	return true
 }
 
 func (c *statusCell) isPaused() bool {

@@ -236,43 +236,6 @@ func TestMetricsConsumerFailureCycle(t *testing.T) {
 	}
 }
 
-// TestMetricsConsumerOrphanEvents: a StepLeft or JobEnded carrying no
-// Duration (a stray event, or one from an older daemon build that predates
-// this field) must not fabricate one; JobEnded still counts (the job
-// demonstrably ran).
-func TestMetricsConsumerOrphanEvents(t *testing.T) {
-	m, reader := newTestMetrics(t)
-
-	m.emit(obs.Event{
-		Time: at(5), Cycle: testCycle, Step: "BOOT", Kind: obs.KindStepLeft,
-		StepInfo: &obs.StepEvent{Outcome: obs.OutcomeOK},
-	})
-	m.emit(obs.Event{
-		Time: at(6), Cycle: testCycle, Step: "JOB", Kind: obs.KindJobEnded,
-		Job: &obs.JobEvent{Name: "build", Outcome: obs.OutcomeOK},
-	})
-
-	ms := collect(t, reader)
-
-	if m, ok := ms["runny.step.duration"]; ok {
-		if h, ok := m.Data.(metricdata.Histogram[float64]); ok && len(h.DataPoints) > 0 {
-			t.Errorf("step.duration has %d datapoints for a zero-Duration StepLeft, want 0", len(h.DataPoints))
-		}
-	}
-	if m, ok := ms["runny.job.duration"]; ok {
-		if h, ok := m.Data.(metricdata.Histogram[float64]); ok && len(h.DataPoints) > 0 {
-			t.Errorf("job.duration has %d datapoints for a zero-Duration JobEnded, want 0", len(h.DataPoints))
-		}
-	}
-	jc := sumPoint(t, ms["runny.job.count"], attribute.NewSet(
-		attribute.String("pool", testCycle.Pool), attribute.String("slot", testCycle.Slot),
-		attribute.String("outcome", "ok"),
-	))
-	if jc.Value != 1 {
-		t.Errorf("job.count = %d, want 1 (a zero-Duration JobEnded still counts)", jc.Value)
-	}
-}
-
 // KindPullStarted carries no payload consumers record from — it exists so
 // the trace side has a root to open — so this consumer's switch has no case
 // for it at all; feeding one through must be a true no-op.

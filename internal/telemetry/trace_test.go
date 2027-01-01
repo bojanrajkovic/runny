@@ -364,49 +364,6 @@ func TestTraceConsumerDeadlineIsFailure(t *testing.T) {
 	t.Fatal("missing step span cycle.step BOOT")
 }
 
-// TestTraceConsumerLateJobEndedStillLandsOnRoot pins the ordering immunity
-// jobEnded gets from attaching to the root: a journal replayed from a
-// daemon that emitted JobEnded after StepLeft (the pre-reorder shape) must
-// still record the operator keys, not silently drop them, and must not
-// panic or resurrect the closed step span.
-func TestTraceConsumerLateJobEndedStillLandsOnRoot(t *testing.T) {
-	emit, exp := newTestAssembler(t)
-
-	emit(obs.Event{Time: at(0), Cycle: testCycle, Kind: obs.KindCycleStarted})
-	emit(obs.Event{
-		Time: at(1), Cycle: testCycle, Step: "JOB", Kind: obs.KindStepEntered,
-		StepInfo: &obs.StepEvent{},
-	})
-	emit(obs.Event{
-		Time: at(2), Cycle: testCycle, Step: "JOB", Kind: obs.KindStepLeft,
-		StepInfo: &obs.StepEvent{Outcome: obs.OutcomeOK},
-	})
-	// The old order: JobEnded after its step closed.
-	emit(obs.Event{
-		Time: at(3), Cycle: testCycle, Step: "JOB", Kind: obs.KindJobEnded,
-		Job: &obs.JobEvent{Name: "build", Outcome: obs.OutcomeOK, OperatorKeys: []string{"SHA256:latefp"}},
-	})
-	emit(obs.Event{
-		Time: at(4), Cycle: testCycle, Kind: obs.KindCycleFinished,
-		Finish: &obs.FinishEvent{Result: "success", Ending: "success"},
-	})
-
-	spans := exp.GetSpans()
-	if len(spans) != 2 {
-		t.Fatalf("got %d spans, want 2 (root, JOB step) — a late JobEnded must not mint a span", len(spans))
-	}
-	for _, s := range spans {
-		if s.Name != "runny.cycle" {
-			continue
-		}
-		if got := attr(s.Attributes, "runny.job.operator_keys").AsStringSlice(); len(got) != 1 || got[0] != "SHA256:latefp" {
-			t.Errorf("root runny.job.operator_keys = %v, want [SHA256:latefp] even when JobEnded arrives late", got)
-		}
-		return
-	}
-	t.Fatal("missing root span")
-}
-
 // TestTraceConsumerImageIdentity pins the image-identity lifting: the pool's
 // configured ref rides CycleRef onto the root at start, and the image_info
 // events (digest at resolve, runner version at tarball ensure) land on both

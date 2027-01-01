@@ -52,7 +52,7 @@ type run struct {
 // (BACKOFF, before any run exists) and run.setState (every other state) — the
 // two differ only in which name/deps a cycle's identity comes from.
 func setStatus(cell *statusCell, log *slog.Logger, name string, pool home.PoolConfig, state State, mut func(*Status)) {
-	snap, fns := cell.update(func(st *Status) {
+	snap := cell.update(func(st *Status) {
 		st.Slot = name
 		st.Pool = pool.Name   // slot-constant identity, like Slot
 		st.Image = pool.Image // slot-constant identity, like Slot
@@ -71,7 +71,6 @@ func setStatus(cell *statusCell, log *slog.Logger, name string, pool home.PoolCo
 		}
 	})
 	log.Info("state", "state", state, "cycle", snap.CycleID)
-	cell.notify(fns, snap)
 }
 
 func (c *run) setState(state State, mut func(*Status)) {
@@ -105,31 +104,22 @@ func (c *run) beginStep(ctx context.Context, state State, mut func(*Status)) (co
 	return ctx, finish
 }
 
-// publish applies one learned fact to the cycle record and the live status
-// under one lock acquisition, then emits its obs event and notifies watchers
-// — one seam, three surfaces, so they can never disagree. Digest, RunnerVersion,
-// VM MAC, and VM IP all used to skip notify here on purpose (the next state's
-// own setState broadcasts moments later) except Digest, which already
-// notified; publish always notifies, so the other three each gain one benign
-// extra broadcast — no consumer or test distinguishes it from the one that
-// follows. recordOperatorKey shares this same lock-mutate-notify body
-// directly (it has no obs event of its own — its callers already emit the
-// audit trail events around it) so it isn't routed through publish, to avoid
-// emitting a synthetic event.
+// publish writes one fact to the cycle record and the live status under one
+// lock, calls the status listeners, and then emits the fact's obs event. One
+// call updates all three, so a caller can't update one and forget another.
+// recordOperatorKey calls cell.update directly, because its callers emit the
+// audit events for the key.
 func (c *run) publish(ctx context.Context, ev obs.Event, mut func(*cycle.Record, *Status)) {
-	snap, fns := c.cell.update(func(st *Status) { mut(c.rec, st) })
-	c.cell.notify(fns, snap)
+	c.cell.update(func(st *Status) { mut(c.rec, st) })
 	obs.Emit(ctx, ev)
 }
 
 // setDetail publishes a live annotation for the current state.
 func (c *run) setDetail(ctx context.Context, detail string) {
-	snap, fns, changed := c.cell.setDetailIfChanged(detail)
-	if !changed {
+	if !c.cell.setDetailIfChanged(detail) {
 		return
 	}
 	obs.Emit(ctx, obs.Event{Kind: obs.KindDetail, Detail: &obs.DetailEvent{Text: detail}})
-	c.cell.notify(fns, snap)
 }
 
 // emitRunnerLine forwards one line of guest runner output to the configured
@@ -933,13 +923,12 @@ func (c *run) auditDisarm(ctx context.Context, cause string, level slog.Level) {
 // the guest stays invisible to StreamStatus until some unrelated status
 // change fires.
 func (c *run) recordOperatorKey(fp string) {
-	snap, fns := c.cell.update(func(st *Status) {
+	c.cell.update(func(st *Status) {
 		j := *c.rec.Job
 		j.OperatorKeys = append(append([]string(nil), c.rec.Job.OperatorKeys...), fp)
 		c.rec.Job = &j
 		st.Job = &j
 	})
-	c.cell.notify(fns, snap)
 }
 
 // clearArmedStatus disarms in memory, clears Status.DebugHoldArmed, and
@@ -948,21 +937,19 @@ func (c *run) recordOperatorKey(fp string) {
 // not move). Mirrors the locked helper that SET the flag at arm time.
 func (c *run) clearArmedStatus(detail string) {
 	c.arm.armed = false
-	snap, fns := c.cell.update(func(st *Status) {
+	c.cell.update(func(st *Status) {
 		st.DebugHoldArmed = false
 		st.Detail = detail
 	})
-	c.cell.notify(fns, snap)
 }
 
 // setArmedStatus sets Status.DebugHoldArmed and Detail at arm time (the locked
 // mutate-and-notify mirror of clearArmedStatus; NOT setState).
 func (c *run) setArmedStatus(detail string) {
-	snap, fns := c.cell.update(func(st *Status) {
+	c.cell.update(func(st *Status) {
 		st.DebugHoldArmed = true
 		st.Detail = detail
 	})
-	c.cell.notify(fns, snap)
 }
 
 // jobDetail is the plain JOB status line (no armed annotation).
@@ -1227,8 +1214,7 @@ func (c *run) debugReArm(ctx context.Context, cmd Command,
 	reset := func() time.Time {
 		newUntil := time.Now().Add(cmd.Hold)
 		hold.Reset(time.Until(newUntil))
-		snap, fns := c.cell.update(func(st *Status) { st.DebugHoldExpires = newUntil })
-		c.cell.notify(fns, snap)
+		c.cell.update(func(st *Status) { st.DebugHoldExpires = newUntil })
 		return newUntil
 	}
 

@@ -465,12 +465,11 @@ func (s *Slot) Run(ctx context.Context) {
 
 // markWedged parks the slot and tells the world why.
 func (s *Slot) markWedged() {
-	snap, fns := s.cell.update(func(st *Status) {
+	s.deps.Log.Error("slot wedged: guest survived force-stop and holds a guest-cap slot; parking (the daemon restarts cold once no job is running)")
+	s.cell.update(func(st *Status) {
 		st.Wedged = true
 		st.Detail = "guest survived force-stop; slot parked until the daemon restarts"
 	})
-	s.deps.Log.Error("slot wedged: guest survived force-stop and holds a guest-cap slot; parking (the daemon restarts cold once no job is running)")
-	s.cell.notify(fns, snap)
 }
 
 // backoffWait sits in BACKOFF until the backoff timer elapses and the slot

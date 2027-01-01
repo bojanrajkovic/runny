@@ -55,6 +55,25 @@ const (
 	markerJobCompleted = "completed with result:"
 )
 
+// cycleEnd is how a cycle ended. The slot uses it to update the failure count
+// and to decide whether to park.
+type cycleEnd int
+
+const (
+	// endedSuccess means the cycle succeeded. The slot resets its failure count.
+	endedSuccess cycleEnd = iota
+	// endedBenign means something other than a fault ended the cycle, such as
+	// the operator, the idle limit, or a daemon shutdown. The slot leaves its
+	// failure count unchanged.
+	endedBenign
+	// endedFailed means the cycle failed. The slot adds one to its failure
+	// count and backs off.
+	endedFailed
+	// endedWedged means the guest is still running after teardown. The slot
+	// adds one to its failure count and parks.
+	endedWedged
+)
+
 // errOperatorRecycle marks a cycle ended on purpose by `runnyctl recycle`.
 // Cycles it ends are recorded as failures (the timeline is truthful) but are
 // benign for backoff accounting: an operator action is not a health signal.
@@ -444,9 +463,9 @@ func (s *Slot) Run(ctx context.Context) {
 		if err := s.backoffWait(ctx); err != nil {
 			return // daemon shutdown
 		}
-		rec, wedged, benign := s.runCycle(ctx)
-		s.finishCycle(rec, benign)
-		if wedged {
+		rec, end := s.runCycle(ctx)
+		s.finishCycle(rec, end)
+		if end == endedWedged {
 			// The guest survived force-stop: it still occupies one of the
 			// host's Virtualization.framework guest slots, so every further
 			// boot on this slot is doomed. Park; only a daemon restart (cold
@@ -554,7 +573,7 @@ func (s *Slot) currentBackoff() time.Duration {
 
 // runCycle builds this cycle's run and delegates to it; see run.runCycle for
 // the state sequence (ENSURE_IMAGE..TEARDOWN).
-func (s *Slot) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
+func (s *Slot) runCycle(ctx context.Context) (*cycle.Record, cycleEnd) {
 	rec := &cycle.Record{
 		CycleID: cycle.NewID(),
 		Slot:    s.name,
@@ -573,11 +592,9 @@ func (s *Slot) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
 	return c.runCycle(ctx)
 }
 
-// finishCycle writes the record, updates failure accounting, and prunes.
-// Benign endings (operator recycle, daemon shutdown) leave the failure
-// streak untouched in both directions: they are not health signals, so they
-// neither escalate backoff nor launder a failing slot's history.
-func (s *Slot) finishCycle(rec *cycle.Record, benign bool) {
+// finishCycle writes the record, prunes old records, and updates the failure
+// count that sets the next backoff.
+func (s *Slot) finishCycle(rec *cycle.Record, end cycleEnd) {
 	store := cycle.Store{SlotDir: s.deps.Home.SlotCyclesDir(s.name)}
 	if err := store.Write(rec); err != nil {
 		s.deps.Log.Error("writing cycle record", "err", err)
@@ -592,14 +609,13 @@ func (s *Slot) finishCycle(rec *cycle.Record, benign bool) {
 	// setState broadcasts the result), and failures isn't a Status field
 	// update() could reach.
 	s.cell.mu.Lock()
-	switch {
-	case rec.Result == cycle.ResultSuccess ||
-		((heldListening(rec) || debugHeldAfterJobOK(rec)) && !injectionFailed(rec)):
+	switch end {
+	case endedSuccess:
 		s.cell.failures = 0
 		s.cell.status.LastFailure = ""
-	case benign:
-		// streak unchanged
-	default:
+	case endedBenign:
+		// The count stays the same.
+	case endedFailed, endedWedged:
 		s.cell.failures++
 		if rec.Failure != nil {
 			s.cell.status.LastFailure = rec.Failure.State + ": " + rec.Failure.Error
@@ -608,46 +624,4 @@ func (s *Slot) finishCycle(rec *cycle.Record, benign bool) {
 	s.cell.status.ConsecutiveFailures = s.cell.failures
 	s.cell.mu.Unlock()
 	s.deps.Log.Info("cycle finished", "cycle", rec.CycleID, "result", rec.Result)
-}
-
-// heldListening: a cycle that listened ≥10min resets backoff even if it ended
-// in a non-success (e.g. operator recycle, zombie after hours).
-func heldListening(rec *cycle.Record) bool {
-	for _, sr := range rec.States {
-		if sr.State == string(StateListening) && sr.Left.Sub(sr.Entered) >= 10*time.Minute {
-			return true
-		}
-	}
-	return false
-}
-
-// debugHeldAfterJobOK resets backoff for a delivered-job-then-benign-hold
-// cycle: it requires BOTH a JOB StateRecord with Outcome ok
-// AND a DEBUG StateRecord. The DEBUG-record requirement keeps a failed DEBUG
-// entry (errDebugInjectFailed writes no DEBUG StateRecord) out of the reset
-// arm.
-func debugHeldAfterJobOK(rec *cycle.Record) bool {
-	jobOK, debugSeen := false, false
-	for _, sr := range rec.States {
-		if sr.State == string(StateJob) && sr.Outcome == cycle.OutcomeOK {
-			jobOK = true
-		}
-		if sr.State == string(StateDebug) {
-			debugSeen = true
-		}
-	}
-	return jobOK && debugSeen
-}
-
-// injectionFailed: any InjectedKeys entry with Outcome "error" AND State !=
-// "JOB" (decision 18: mid-job exec failures are not a health signal; LISTENING
-// and DEBUG "error" entries count as before). "refused"/"unreachable"/
-// "re-armed"/"disarmed" never count.
-func injectionFailed(rec *cycle.Record) bool {
-	for _, k := range rec.InjectedKeys {
-		if k.Outcome == "error" && k.State != string(StateJob) {
-			return true
-		}
-	}
-	return false
 }

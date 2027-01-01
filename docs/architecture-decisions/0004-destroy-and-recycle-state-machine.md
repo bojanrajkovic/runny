@@ -10,7 +10,7 @@ In the daemon that runny replaced, one stuck operation could freeze everything. 
 
 **Each slot runs its own state machine in one goroutine.** A slot runs one guest at a time, and the config sets the number of slots. [How runnyd works](../architecture/runnyd.md#the-cycle) shows the states. A state that waits on a guest or the network has a time limit, and reaching the limit is a failure like any other. The idle limit is different: it replaces a guest that has waited too long for a job, and it doesn't count as a failure.
 
-**Every failure has the same response.** The slot destroys the guest, waits, and starts another. The wait doubles after each failure, up to a cap. It returns to its shortest value once a runner connects to GitHub. There's no wait after a runner finishes a job, even a failed one, or waits at least 10 minutes for one.
+**Every failure has the same response.** The slot destroys the guest, waits, and starts another. The wait doubles after each failure, up to a cap. It returns to its shortest value once a runner connects to GitHub. After a runner finishes a job, the slot starts the next guest immediately, even if the job failed. If a runner fails while it waits for a job, the slot counts one failure, no matter how long the runner waited.
 
 **A successful job ends in the same way.** A runner exits after one job, so the slot destroys the guest and starts another. One pass through the states is a cycle, and the state that destroys the guest is teardown.
 

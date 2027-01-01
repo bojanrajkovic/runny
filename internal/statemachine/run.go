@@ -143,12 +143,9 @@ func (c *run) emitRunnerLine(line string) {
 	}
 }
 
-// runCycle executes states 1..9, always handing off to TEARDOWN, and returns
-// the cycle record (teardown fills the tail), whether teardown wedged
-// (force-stop failed with the guest still running), and whether the cycle
-// ended benignly (operator recycle, max idle, daemon shutdown) rather than by
-// failure.
-func (c *run) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
+// runCycle runs the cycle's states in order and then always runs TEARDOWN. It
+// returns the finished record and how the cycle ended.
+func (c *run) runCycle(ctx context.Context) (*cycle.Record, cycleEnd) {
 	cfg := c.deps.Config
 
 	// Operator commands must be able to interrupt ANY state, not just
@@ -447,57 +444,31 @@ func (c *run) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
 	shutdown := ctx.Err() != nil
 	wedged := c.teardown(cctx)
 
-	// A cycle ended by operator recycle, max idle, or daemon shutdown is
-	// recorded as a failure (the timeline is truthful) but is benign for
-	// backoff: none says anything about the slot's health. A wedge is never
-	// benign. ending names which of those (or a plain failure) it was, for
-	// cycle.json.
-	benign := false
-	ending := cycle.EndingFailure
-	if !ok {
-		if cause := context.Cause(cctx); errors.Is(cause, errOperatorRecycle) {
-			// Surface the recycle as the failure text instead of the bare
-			// "context canceled" the interrupted state reported.
-			c.failErr = cause
-			benign = true
-			ending = cycle.EndingRecycle
-		} else if errors.Is(c.failErr, errOperatorRecycle) {
-			benign = true
-			ending = cycle.EndingRecycle
-		} else if errors.Is(c.failErr, errMaxIdle) {
-			// Checked before shutdown for the same reason as the DEBUG
-			// sentinels below: if the timer won the select, it's the truth.
-			benign = true
-			ending = cycle.EndingMaxIdle
-		} else if errors.Is(c.failErr, errDebugExpired) || errors.Is(c.failErr, errDebugRacedJob) {
-			// A DEBUG hold that ran out, or a job that raced the LISTENING
-			// freeze and died with the verified kill: operator-caused, not a
-			// health signal. Not its own Ending class — it
-			// still reads as "failure" (Result agrees); benign is what exempts
-			// it from backoff. Checked before shutdown: the pre-teardown
-			// snapshot already excludes a shutdown that lands during teardown,
-			// so this ordering matters only when the daemon was stopping as
-			// the hold expired (or the freeze kill finished) and the sentinel
-			// still won the select — then the sentinel is the truthful, more
-			// actionable label, and a "shutdown" ending would make `why`
-			// suppress it.
-			benign = true
-		} else if shutdown {
-			// Sampled before teardown: the daemon was already stopping when
-			// the fate was sealed, so the failure is cancellation-shaped
-			// (vendor seams don't reliably wrap context.Canceled, hence the
-			// ambient check rather than an errors.Is on failErr).
-			benign = true
-			ending = cycle.EndingShutdown
-		}
+	cause := context.Cause(cctx)
+	ending, benign := classifyEnding(ok, c.failErr, cause, shutdown)
+	if !ok && errors.Is(cause, errOperatorRecycle) {
+		// The interrupted state reported only "context canceled". The cause
+		// contains the operator's reason.
+		c.failErr = cause
 	}
-	benign = benign && !wedged
+
+	var end cycleEnd
+	switch {
+	case wedged:
+		end, ending = endedWedged, cycle.EndingWedge
+	case ok:
+		end = endedSuccess
+	case benign:
+		end = endedBenign
+	default:
+		end = endedFailed
+	}
 
 	c.rec.Finished = time.Now()
+	c.rec.Ending = ending
 	switch {
 	case ok && !wedged:
 		c.rec.Result = cycle.ResultSuccess
-		ending = cycle.EndingSuccess
 	case !ok:
 		c.rec.Result = cycle.ResultFailure
 		c.rec.Failure = &cycle.Failure{State: string(c.failState), Error: c.failErr.Error()}
@@ -505,10 +476,6 @@ func (c *run) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
 		c.rec.Result = cycle.ResultFailure
 		c.rec.Failure = &cycle.Failure{State: string(StateTeardown), Error: "vm stop escalation failed; guest still running"}
 	}
-	if wedged {
-		ending = cycle.EndingWedge
-	}
-	c.rec.Ending = ending
 
 	finish := obs.FinishEvent{Result: string(c.rec.Result), Ending: string(c.rec.Ending)}
 	if c.rec.Failure != nil {
@@ -516,7 +483,37 @@ func (c *run) runCycle(ctx context.Context) (*cycle.Record, bool, bool) {
 	}
 	obs.Emit(cctx, obs.Event{Kind: obs.KindCycleFinished, Finish: &finish})
 
-	return c.rec, wedged, benign
+	return c.rec, end
+}
+
+// classifyEnding classifies a cycle whose guest stopped. It returns the ending
+// to write to the cycle record and whether a failed cycle is benign.
+//
+//   - ok is whether every state succeeded.
+//   - cause is the cycle context's cancel cause.
+//   - shutdown is whether the daemon was stopping before teardown began.
+//
+// The idle limit or a debug hold can expire while the daemon is stopping.
+// classifyEnding checks failErr for either one before it checks shutdown,
+// because the expiry is what ended the cycle. Otherwise, `runnyctl why` would
+// report that the shutdown interrupted the cycle.
+func classifyEnding(ok bool, failErr, cause error, shutdown bool) (ending cycle.Ending, benign bool) {
+	switch {
+	case ok:
+		return cycle.EndingSuccess, false
+	case errors.Is(cause, errOperatorRecycle), errors.Is(failErr, errOperatorRecycle):
+		return cycle.EndingRecycle, true
+	case errors.Is(failErr, errMaxIdle):
+		return cycle.EndingMaxIdle, true
+	case errors.Is(failErr, errDebugExpired), errors.Is(failErr, errDebugRacedJob):
+		return cycle.EndingFailure, true
+	case shutdown:
+		// The code checks the flag instead of failErr because some libraries
+		// don't wrap context.Canceled in the errors they return.
+		return cycle.EndingShutdown, true
+	default:
+		return cycle.EndingFailure, false
+	}
 }
 
 // runState records one state's execution; sctx is consulted only to

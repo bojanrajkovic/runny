@@ -104,17 +104,11 @@ func (c *run) beginStep(ctx context.Context, state State, mut func(*Status)) (co
 	return ctx, finish
 }
 
-// publish applies one learned fact to the cycle record and the live status
-// under one lock acquisition, then emits its obs event and notifies watchers
-// — one seam, three surfaces, so they can never disagree. Digest, RunnerVersion,
-// VM MAC, and VM IP all used to skip notify here on purpose (the next state's
-// own setState broadcasts moments later) except Digest, which already
-// notified; publish always notifies, so the other three each gain one benign
-// extra broadcast — no consumer or test distinguishes it from the one that
-// follows. recordOperatorKey shares this same lock-mutate-notify body
-// directly (it has no obs event of its own — its callers already emit the
-// audit trail events around it) so it isn't routed through publish, to avoid
-// emitting a synthetic event.
+// publish writes one fact to the cycle record and the live status under one
+// lock, calls the status listeners, and then emits the fact's obs event. The
+// record, the status, and the event get the same value because one function
+// writes all three. recordOperatorKey doesn't use publish: it has no obs event
+// of its own, because its callers emit the audit events.
 func (c *run) publish(ctx context.Context, ev obs.Event, mut func(*cycle.Record, *Status)) {
 	c.cell.update(func(st *Status) { mut(c.rec, st) })
 	obs.Emit(ctx, ev)

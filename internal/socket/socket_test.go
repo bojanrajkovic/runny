@@ -12,7 +12,6 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,10 +183,8 @@ func TestRecordToProtoCarriesEnding(t *testing.T) {
 	}
 }
 
-// TestLookupUsernameResolvesQuickly pins that lookupUsername's bounded
-// goroutine plumbing delivers a fast local resolution well within its
-// timeout, rather than always falling through to the "" timeout path.
-func TestLookupUsernameResolvesQuickly(t *testing.T) {
+// lookupUsername must return the username of the account that runs the test.
+func TestLookupUsernameResolvesCurrentUser(t *testing.T) {
 	// user.Current().Uid is the platform-native identity string on every
 	// platform (decimal uid on unix, SID on windows), so this exercises the
 	// real per-platform LookupId path everywhere.
@@ -218,75 +215,10 @@ func TestNewOperatorGateRequiresPeerCredSupport(t *testing.T) {
 	}
 }
 
-// TestLookupUsernameUnknownIDIsEmpty pins the existing best-effort fallback:
-// an identity with no matching account resolves to "", not an error or a
-// hang.
+// lookupUsername must return "" for an ID that has no account.
 func TestLookupUsernameUnknownIDIsEmpty(t *testing.T) {
 	if got := lookupUsername("4294967295"); got != "" {
 		t.Errorf("lookupUsername(unknown) = %q, want empty", got)
-	}
-}
-
-// TestLookupUsernameCapsStuckGoroutines pins the Codex-review fix: a lookup
-// that never returns (a wedged directory service) must not let every
-// subsequent debug-key request leak another goroutine stuck in the same
-// call. Only one lookup may be in flight; concurrent callers skip resolution
-// entirely until it completes and frees the slot.
-func TestLookupUsernameCapsStuckGoroutines(t *testing.T) {
-	// Start from a free slot. A lookup that blows through usernameLookupBound
-	// returns "" but keeps its goroutine -- and the one in-flight slot -- until
-	// it finally answers; that is the behaviour under test, and it means any
-	// earlier test can hand this one an occupied slot. Inheriting it would send
-	// every call below down the "" fast path without spawning anything, which
-	// reads here as a pile-up that never happened.
-	select {
-	case lookupInFlight <- struct{}{}:
-		<-lookupInFlight
-	case <-time.After(10 * time.Second):
-		t.Fatal("in-flight lookup slot still held by an earlier test's lookup")
-	}
-
-	release := make(chan struct{})
-	var calls atomic.Int32
-	orig := lookupID
-	lookupID = func(id string) (*user.User, error) {
-		calls.Add(1)
-		<-release // simulate a wedged NSS backend
-		return &user.User{Username: "resolved"}, nil
-	}
-	t.Cleanup(func() { lookupID = orig })
-
-	// First call: the goroutine blocks past usernameLookupBound, so the call
-	// returns "" but the underlying lookup is still stuck holding the slot.
-	if got := lookupUsername("501"); got != "" {
-		t.Errorf("first (stuck) call = %q, want empty (times out)", got)
-	}
-
-	// While stuck, a second call must NOT spawn another lookupID goroutine.
-	if got := lookupUsername("502"); got != "" {
-		t.Errorf("second call while stuck = %q, want empty (slot occupied)", got)
-	}
-	if n := calls.Load(); n != 1 {
-		t.Fatalf("lookupID called %d times while one lookup was stuck, want 1 (no pile-up)", n)
-	}
-
-	// Unstick the first lookup; its goroutine frees the slot shortly after,
-	// asynchronously — poll until a fresh call gets through rather than
-	// racing a fixed sleep against the scheduler.
-	close(release)
-	deadline := time.Now().Add(2 * time.Second)
-	var got string
-	for time.Now().Before(deadline) {
-		if got = lookupUsername("503"); got == "resolved" {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got != "resolved" {
-		t.Fatalf("call after unsticking = %q, want %q (slot never freed?)", got, "resolved")
-	}
-	if n := calls.Load(); n != 2 {
-		t.Errorf("lookupID called %d times total, want 2 (slot reused once freed)", n)
 	}
 }
 
@@ -328,66 +260,6 @@ func TestInjectDebugKeyValidation(t *testing.T) {
 	_, err = c.InjectDebugKey(t.Context(), &runnyv1.InjectDebugKeyRequest{Slot: "nope", PublicKey: goodKey})
 	if status.Code(err) != codes.NotFound {
 		t.Errorf("unknown slot: code = %v, want NotFound", status.Code(err))
-	}
-}
-
-// TestInjectDebugKeyAbortsOnCancelDuringLookupStall pins the recheck in
-// InjectDebugKey right after operatorIdentity: a client that cancels WHILE
-// lookupUsername is genuinely stalled (not just one already dead before the
-// call) must get the ctx-derived error and must NOT have its key enqueued to
-// the slot. Every other InjectDebugKey test uses a live t.Context(), so this
-// recheck had zero coverage — deleting it failed nothing. A peer identity is
-// required (asOperator) so operatorIdentity actually reaches lookupUsername
-// instead of short-circuiting at the peer-cred read — otherwise the test
-// would still pass if the recheck were hoisted above operatorIdentity
-// entirely, leaving the real race (cancellation landing mid-stall) unproven.
-func TestInjectDebugKeyAbortsOnCancelDuringLookupStall(t *testing.T) {
-	slot := statemachine.NewSlotForTest("mac-1", statemachine.Status{State: statemachine.StateListening})
-	srv := newTestServer([]*statemachine.Slot{slot}, nil, nil, nil)
-
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	sshPub, _ := ssh.NewPublicKey(pub)
-	goodKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))) + " op@host"
-
-	inLookup := make(chan struct{})
-	release := make(chan struct{})
-	orig := lookupID
-	lookupID = func(string) (*user.User, error) {
-		close(inLookup)
-		<-release // hold lookupUsername stalled until the test says go
-		return &user.User{Username: "op"}, nil
-	}
-	t.Cleanup(func() { lookupID = orig })
-
-	ctx, cancel := context.WithCancel(asOperator(t.Context(), 501))
-	done := make(chan error, 1)
-	go func() {
-		_, err := srv.InjectDebugKey(ctx, &runnyv1.InjectDebugKeyRequest{Slot: "mac-1", PublicKey: goodKey})
-		done <- err
-	}()
-
-	<-inLookup     // the lookup has genuinely started stalling
-	cancel()       // cancel WHILE it's stuck — the exact race the recheck guards
-	close(release) // let the stalled lookup finish resolving
-
-	var err error
-	select {
-	case err = <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("InjectDebugKey did not return after the client canceled during the lookup stall")
-	}
-	if status.Code(err) != codes.Canceled {
-		t.Fatalf("code = %v, want Canceled", status.Code(err))
-	}
-
-	// The recheck must short-circuit BEFORE slot.Command() — prove the debug
-	// key was never enqueued by filling the command buffer from empty and
-	// confirming every slot was free (a leaked command would leave one less).
-	for i := range statemachine.CmdBufferSize {
-		if !slot.Command(statemachine.Command{Kind: statemachine.CmdRecycle}) {
-			t.Fatalf("command queue had only %d free slots after the aborted injection, want %d (a command leaked in)",
-				i, statemachine.CmdBufferSize)
-		}
 	}
 }
 

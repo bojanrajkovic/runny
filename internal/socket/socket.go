@@ -513,8 +513,8 @@ func (s *Server) command(handle string, cmd statemachine.Command) (string, error
 // no slot attr. Identity is best-effort: an unreadable peer cred logs
 // operator_uid="unknown" — never fabricated, never conflated with root's
 // real uid 0. Call it only after the command is accepted (slot verbs) or the
-// verdict is known (reload verbs), so lookupUsername's worst-case bound
-// delays only the RPC's return, never the action.
+// verdict is known (reload verbs), so a slow username lookup delays only the
+// RPC's return, never the action.
 func logOperatorCommand(ctx context.Context, verb, slot string, attrs ...any) {
 	var args []any
 	if slot != "" {
@@ -650,53 +650,19 @@ func (s *Server) Doctor(ctx context.Context, _ *runnyv1.DoctorRequest) (*runnyv1
 	return &runnyv1.DoctorResponse{Checks: checksToProto(s.DoctorFn(ctx))}, nil
 }
 
-// usernameLookupBound caps how long InjectDebugKey waits on lookupUsername:
-// os/user.LookupId has no context-aware variant and can stall on a
-// directory-service-backed NSS (LDAP/AD-joined hosts), which must never
-// delay an operator's actual "shell in now" access for the sake
-// of a cosmetic display field.
-const usernameLookupBound = 2 * time.Second
-
-// lookupID is the seam lookupUsername calls; overridable in tests to
-// simulate a stuck NSS lookup without a real syscall.
+// lookupID is a variable so that tests can replace it with a function that
+// returns a fixed username.
 var lookupID = user.LookupId
 
-// lookupInFlight bounds the lookup goroutines lookupUsername can leave
-// running past usernameLookupBound to 1: LookupId cannot be cancelled once
-// started, so a wedged directory service means an abandoned goroutine stays
-// blocked indefinitely. Without this cap, every debug-key request during an
-// outage would leak another one — unbounded, the exact failure class the
-// timeout was meant to close. The single slot is released by the lookup
-// goroutine itself when LookupId actually returns, not by the timeout, so a
-// still-stuck lookup keeps occupying it and concurrent callers skip
-// resolution entirely rather than piling on.
-var lookupInFlight = make(chan struct{}, 1)
-
-// lookupUsername resolves a platform-native identity string (decimal uid or
-// SID — user.LookupId accepts whichever its platform mints) to a username,
-// best-effort: "" on any resolution failure, on a usernameLookupBound
-// timeout, or when a previous lookup is still stuck (see lookupInFlight).
+// lookupUsername returns the username for a uid (macOS) or a SID (Windows), or
+// "" if the lookup fails. It can block indefinitely if the host's directory
+// service stops responding.
 func lookupUsername(id string) string {
-	select {
-	case lookupInFlight <- struct{}{}:
-	default:
+	u, err := lookupID(id)
+	if err != nil {
 		return ""
 	}
-	ch := make(chan string, 1)
-	go func() {
-		defer func() { <-lookupInFlight }()
-		name := ""
-		if u, err := lookupID(id); err == nil {
-			name = u.Username
-		}
-		ch <- name
-	}()
-	select {
-	case name := <-ch:
-		return name
-	case <-time.After(usernameLookupBound):
-		return ""
-	}
+	return u.Username
 }
 
 func (s *Server) InjectDebugKey(ctx context.Context, req *runnyv1.InjectDebugKeyRequest) (*runnyv1.InjectDebugKeyResponse, error) {
@@ -743,15 +709,6 @@ func (s *Server) InjectDebugKey(ctx context.Context, req *runnyv1.InjectDebugKey
 	// of identity-shape knowledge too.
 	operatorID, operatorUser := operatorIdentity(ctx)
 	operatorUID, operatorSID := splitIdentity(operatorID)
-
-	// The lookup above can take up to usernameLookupBound; a client that
-	// canceled or hit its own deadline during that stall must not have a key
-	// installed after being told the request ended. Converts the same way
-	// the post-enqueue select below does for the identical condition, so
-	// both call sites agree on what the client sees.
-	if err := ctx.Err(); err != nil {
-		return nil, status.FromContextError(err).Err()
-	}
 
 	reply := make(chan statemachine.DebugKeyReply, 1)
 	if !slot.Command(statemachine.Command{

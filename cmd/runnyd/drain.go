@@ -52,8 +52,10 @@ func (d *drainer) setHold(detail string) {
 }
 
 // drainRetryInterval is how often run checks the slots and the config when no
-// status change or reload wakes it. A slot drops a recycle when its command
-// queue is full, and a status change doesn't follow a fixed config file.
+// status change or reload wakes it. The retry handles two events that leave
+// every slot's status unchanged: a slot drops a recycle because its command
+// queue is full, and an operator fixes a config file that the exit check
+// rejected.
 const drainRetryInterval = 30 * time.Second
 
 // stableStatus reports whether a slot is in a state that can't start a job.

@@ -369,9 +369,9 @@ func TestCommandsResolveSlotByName(t *testing.T) {
 	}
 }
 
-// When a slot's command queue is full, Recycle must return Unavailable so that
-// clients know to retry. Pause and Resume don't use the queue, so they must
-// still succeed.
+// When a slot's command queue is full, Recycle must return ResourceExhausted,
+// because runnyctl treats Unavailable as a sign that it can't reach the daemon.
+// Pause and Resume don't use the queue, so they must still succeed.
 func TestFullCommandQueueRejectsOnlyRecycle(t *testing.T) {
 	slots := testSlots("mac-1")
 	// No FSM goroutine drains test slots, so the queue stays full.
@@ -379,8 +379,8 @@ func TestFullCommandQueueRejectsOnlyRecycle(t *testing.T) {
 	}
 	c := dial(t, newTestServer(slots, nil, nil, nil))
 
-	if _, err := c.Recycle(t.Context(), &runnyv1.RecycleRequest{Slot: "mac-1", Reason: "x"}); status.Code(err) != codes.Unavailable {
-		t.Errorf("Recycle on a full queue: code = %v, want Unavailable", status.Code(err))
+	if _, err := c.Recycle(t.Context(), &runnyv1.RecycleRequest{Slot: "mac-1", Reason: "x"}); status.Code(err) != codes.ResourceExhausted {
+		t.Errorf("Recycle on a full queue: code = %v, want ResourceExhausted", status.Code(err))
 	}
 	if _, err := c.Pause(t.Context(), &runnyv1.PauseRequest{Slot: "mac-1"}); err != nil {
 		t.Errorf("Pause on a full queue: %v", err)

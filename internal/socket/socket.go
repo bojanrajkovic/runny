@@ -493,16 +493,19 @@ func (s *Server) findSlot(name string) (*statemachine.Slot, error) {
 // command resolves a slot handle and injects cmd, returning the RESOLVED
 // slot name — req may carry a runner name, and both the rejection message
 // and the operator-attribution log line must name the slot the operator
-// would grep for. The rejection is Unavailable (matching InjectDebugKey): a
-// full command buffer drains itself within a cycle step, so retry-policy
-// conventions treat it as retryable, unlike FailedPrecondition.
+// would grep for.
+//
+// If the slot's command buffer is full, command and InjectDebugKey return
+// ResourceExhausted. Don't return Unavailable instead. gRPC returns
+// Unavailable when a client can't reach the server, and runnyctl adds a
+// connection hint to that error.
 func (s *Server) command(handle string, cmd statemachine.Command) (string, error) {
 	slot, err := s.findSlot(handle)
 	if err != nil {
 		return "", err
 	}
 	if !slot.Command(cmd) {
-		return "", status.Errorf(codes.Unavailable, "slot %s is not accepting commands", slot.Name())
+		return "", status.Errorf(codes.ResourceExhausted, "slot %s is not accepting commands", slot.Name())
 	}
 	return slot.Name(), nil
 }
@@ -718,7 +721,7 @@ func (s *Server) InjectDebugKey(ctx context.Context, req *runnyv1.InjectDebugKey
 		Reply:       reply,
 		OperatorUID: operatorUID, OperatorSID: operatorSID, OperatorUser: operatorUser,
 	}) {
-		return nil, status.Errorf(codes.Unavailable, "slot %s is not accepting commands", slot.Name())
+		return nil, status.Errorf(codes.ResourceExhausted, "slot %s is not accepting commands", slot.Name())
 	}
 
 	select {

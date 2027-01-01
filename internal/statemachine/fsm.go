@@ -62,9 +62,9 @@ type cycleEnd int
 const (
 	// endedSuccess means the cycle succeeded. The slot resets its failure count.
 	endedSuccess cycleEnd = iota
-	// endedBenign means something other than a fault ended the cycle, such as
-	// the operator, the idle limit, or a daemon shutdown. The slot leaves its
-	// failure count unchanged.
+	// endedBenign means something other than a failure ended the cycle, such
+	// as an operator recycle, the idle limit, or a daemon shutdown. The slot
+	// leaves its failure count unchanged.
 	endedBenign
 	// endedFailed means the cycle failed. The slot adds one to its failure
 	// count and backs off.

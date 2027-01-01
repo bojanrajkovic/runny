@@ -1209,8 +1209,8 @@ func TestClassifyEnding(t *testing.T) {
 	}
 }
 
-// This test checks only the count. TestStopFailureWedgesSlot checks that a
-// wedged slot parks.
+// This test checks the failure count and the failure text in the status.
+// TestStopFailureWedgesSlot checks that a wedged slot parks.
 func TestFinishCycleFailureCount(t *testing.T) {
 	failure := &cycle.Failure{State: string(StateListening), Error: "runner exited"}
 	longIdle := []cycle.StateRecord{{
@@ -1329,9 +1329,10 @@ func TestDebugHoldExpiryIsBenign(t *testing.T) {
 	}
 }
 
-// A cycle fails when its runner exits while idle, even if the daemon starts to
-// shut down during teardown.
-func TestShutdownDuringTeardownKeepsFailure(t *testing.T) {
+// When a runner exits while idle, the cycle record's ending is "failure" and
+// the slot adds one to its failure count, even if the daemon starts to shut
+// down during teardown.
+func TestRunnerExitBeforeShutdownIsFailure(t *testing.T) {
 	h := newHarness(t, nil)
 	h.images.maxCalls = 1
 	cancel := h.reachListening(t)

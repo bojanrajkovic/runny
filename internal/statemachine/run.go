@@ -143,8 +143,8 @@ func (c *run) emitRunnerLine(line string) {
 	}
 }
 
-// runCycle runs the cycle's states in order and then always runs TEARDOWN. It
-// returns the finished record and how the cycle ended.
+// runCycle runs the cycle's states in order, and then runs TEARDOWN even if a
+// state failed. It returns the finished record and how the cycle ended.
 func (c *run) runCycle(ctx context.Context) (*cycle.Record, cycleEnd) {
 	cfg := c.deps.Config
 
@@ -486,17 +486,19 @@ func (c *run) runCycle(ctx context.Context) (*cycle.Record, cycleEnd) {
 	return c.rec, end
 }
 
-// classifyEnding classifies a cycle whose guest stopped. It returns the ending
-// to write to the cycle record and whether a failed cycle is benign.
+// classifyEnding returns the ending to write to the cycle record and whether a
+// failed cycle is benign. It assumes that teardown stopped the guest. runCycle
+// replaces the ending when the guest is still running.
 //
-//   - ok is whether every state succeeded.
-//   - cause is the cycle context's cancel cause.
-//   - shutdown is whether the daemon was stopping before teardown began.
+//   - ok reports whether every state succeeded.
+//   - failErr is the error from the state that failed, or nil.
+//   - cause is the error that canceled the cycle's context, or nil.
+//   - shutdown reports whether the daemon was stopping before teardown began.
 //
-// The idle limit or a debug hold can expire while the daemon is stopping.
-// classifyEnding checks failErr for either one before it checks shutdown,
-// because the expiry is what ended the cycle. Otherwise, `runnyctl why` would
-// report that the shutdown interrupted the cycle.
+// The idle limit or a debug hold can end a cycle while the daemon is stopping.
+// classifyEnding checks failErr for the idle-limit and debug-hold errors before
+// it checks shutdown. Otherwise, `runnyctl why` would report that the shutdown
+// interrupted the cycle.
 func classifyEnding(ok bool, failErr, cause error, shutdown bool) (ending cycle.Ending, benign bool) {
 	switch {
 	case ok:
@@ -508,8 +510,8 @@ func classifyEnding(ok bool, failErr, cause error, shutdown bool) (ending cycle.
 	case errors.Is(failErr, errDebugExpired), errors.Is(failErr, errDebugRacedJob):
 		return cycle.EndingFailure, true
 	case shutdown:
-		// The code checks the flag instead of failErr because some libraries
-		// don't wrap context.Canceled in the errors they return.
+		// classifyEnding checks shutdown instead of failErr because some
+		// libraries return errors that don't wrap context.Canceled.
 		return cycle.EndingShutdown, true
 	default:
 		return cycle.EndingFailure, false

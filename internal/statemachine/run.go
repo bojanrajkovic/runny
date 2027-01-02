@@ -2,7 +2,6 @@ package statemachine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -31,7 +30,7 @@ type run struct {
 	deps  Deps // copied at creation
 	cmds  <-chan Command
 	name  string      // the slot's name, copied at creation
-	store cycle.Store // built once (teardown and the audit sidecar share it)
+	store cycle.Store // teardown writes the cycle's artifacts here
 
 	rec         *cycle.Record
 	runnerName  string
@@ -595,8 +594,7 @@ func (c *run) listenAndRunJob(ctx context.Context) (bool, State, error) {
 					// the same coupling decision 2 rejected for eager-delete.
 					return errors.Is(herr, errDebugRacedJob), hstate, herr
 				}
-				// Refused without committing (audit-write failure): keep
-				// listening.
+				// The command was for an earlier cycle: keep listening.
 			}
 
 		case <-maxIdle.C:
@@ -808,17 +806,6 @@ type debugArm struct {
 	hold  time.Duration // latest command wins
 }
 
-// writeAuditSidecar writes the cycle's InjectedKeys to the operator-access.json
-// sidecar (best-effort). Called after every audit mutation so the on-disk
-// trail tracks memory; cycle.json itself lands only at finishCycle.
-func (c *run) writeAuditSidecar() error {
-	data, err := json.MarshalIndent(c.rec.InjectedKeys, "", "  ")
-	if err != nil {
-		return err
-	}
-	return c.store.WriteArtifact(c.rec, cycle.OperatorAccessFile, data)
-}
-
 // auditEvent mirrors one audit-trail entry into its observational obs copy,
 // field for field — the event stream must never carry less than the record
 // it shadows, or a trace's audit span events silently understate what
@@ -843,11 +830,28 @@ func (c *run) emitAuditAppend(ctx context.Context) {
 	obs.Emit(ctx, obs.Event{Kind: obs.KindAuditAppend, Audit: auditEvent(c.rec.InjectedKeys[len(c.rec.InjectedKeys)-1])})
 }
 
-// appendPending appends a write-AHEAD "pending" audit entry and atomically
-// writes the sidecar BEFORE any byte reaches the guest. The returned index
-// addresses the entry for later updates. On write failure it removes the
-// entry and returns ok=false: "no audit, no injection" (decision 4).
-func (c *run) appendPending(ctx context.Context, cmd Command, state State) (int, bool) {
+// appendPending logs that runnyd is about to install an operator's key, and
+// appends a "pending" audit entry. It returns the entry's index for updateAudit.
+// Call it before the first guest command. runnyd writes cycle.json only when the
+// cycle ends, so after a crash the log line is the only record of the key.
+func (c *run) appendPending(ctx context.Context, cmd Command, state State) int {
+	attrs := []any{
+		"cycle", c.rec.CycleID, "state", state,
+		"fingerprint", cmd.Fingerprint, "comment", cmd.Comment, "reason", cmd.Reason,
+	}
+	switch {
+	case cmd.OperatorUID != nil:
+		attrs = append(attrs, "operator_uid", *cmd.OperatorUID)
+	case cmd.OperatorSID != "":
+		attrs = append(attrs, "operator_sid", cmd.OperatorSID)
+	default:
+		attrs = append(attrs, "operator_uid", "unknown")
+	}
+	if cmd.OperatorUser != "" {
+		attrs = append(attrs, "operator_user", cmd.OperatorUser)
+	}
+	c.deps.Log.Info("about to install an operator's debug key", attrs...)
+
 	c.rec.InjectedKeys = append(c.rec.InjectedKeys, cycle.InjectedKey{
 		Fingerprint:  cmd.Fingerprint,
 		Comment:      cmd.Comment,
@@ -859,46 +863,28 @@ func (c *run) appendPending(ctx context.Context, cmd Command, state State) (int,
 		OperatorSID:  cmd.OperatorSID,
 		OperatorUser: cmd.OperatorUser,
 	})
-	idx := len(c.rec.InjectedKeys) - 1
-	if err := c.writeAuditSidecar(); err != nil {
-		c.rec.InjectedKeys = c.rec.InjectedKeys[:idx]
-		c.deps.Log.Error("debug: write-ahead audit failed; injection refused", "err", err)
-		return 0, false
-	}
 	c.emitAuditAppend(ctx)
-	return idx, true
+	return len(c.rec.InjectedKeys) - 1
 }
 
-// updateAudit sets an entry's outcome/error and rewrites the sidecar
-// (best-effort; the guest already changed, so a write failure only loses the
-// on-disk copy until finishCycle rewrites from memory — decision 4). The obs
-// event mirrors the in-memory entry regardless of the sidecar write's
-// success: c.rec.InjectedKeys, not the sidecar, is cycle.json's eventual truth.
+// updateAudit sets the outcome and error of the audit entry at idx and emits an
+// AuditUpdate event.
 func (c *run) updateAudit(ctx context.Context, idx int, outcome, errStr string) {
 	c.rec.InjectedKeys[idx].Outcome = outcome
 	c.rec.InjectedKeys[idx].Error = errStr
-	if err := c.writeAuditSidecar(); err != nil {
-		c.deps.Log.Error("debug: post-exec audit rewrite failed", "err", err)
-	}
 	obs.Emit(ctx, obs.Event{Kind: obs.KindAuditUpdate, Audit: auditEvent(c.rec.InjectedKeys[idx])})
 }
 
-// appendAudit appends entry to the cycle's audit trail, best-effort rewrites
-// the sidecar (logging on failure — c.rec.InjectedKeys, not the sidecar, is
-// cycle.json's eventual truth), and mirrors the append into the event
-// stream. Shared by every non-write-ahead append; appendPending's
-// write-AHEAD entry has its own stricter contract (a sidecar failure there
-// refuses the injection outright, decision 4).
+// appendAudit appends entry to the cycle's audit entries and emits an
+// AuditAppend event. Use it for events that don't install a key, such as a
+// re-arm or a disarm. Before an install, call appendPending.
 func (c *run) appendAudit(ctx context.Context, entry cycle.InjectedKey) {
 	c.rec.InjectedKeys = append(c.rec.InjectedKeys, entry)
-	if err := c.writeAuditSidecar(); err != nil {
-		c.deps.Log.Error("debug: audit rewrite failed", "err", err)
-	}
 	c.emitAuditAppend(ctx)
 }
 
-// auditDisarm appends a "disarmed" entry recording why an armed hold was
-// cancelled without DEBUG entry, and rewrites the sidecar (best-effort).
+// auditDisarm records that the run canceled an armed hold before the slot
+// entered DEBUG. It writes the cause to a "disarmed" audit entry and to the log.
 func (c *run) auditDisarm(ctx context.Context, cause string, level slog.Level) {
 	c.appendAudit(ctx, cycle.InjectedKey{
 		Injected: time.Now(),
@@ -917,11 +903,9 @@ func (c *run) auditDisarm(ctx context.Context, cause string, level slog.Level) {
 // backing array). Replacing the JobInfo with a fresh copy + fresh slice leaves
 // every snapshot a reader already holds immutable, and never mutates a slice
 // another goroutine is reading. It then notifies watchers (like
-// clearArmedStatus/setArmedStatus): the ambiguous install-failure caller
-// records the possibly-live key and only rewrites the cycle sidecar
-// afterward, so without a push here the fact that a privileged key may be on
-// the guest stays invisible to StreamStatus until some unrelated status
-// change fires.
+// clearArmedStatus/setArmedStatus). An install can fail and still leave the key
+// on the guest. The caller makes no other status change in that case, so clients
+// that watch the status learn about the key from this notification.
 func (c *run) recordOperatorKey(fp string) {
 	c.cell.update(func(st *Status) {
 		j := *c.rec.Job
@@ -964,7 +948,7 @@ func jobDetail(rec *cycle.Record) string {
 //   - racedLine != "": a job marker was seen; the caller transitions to JOB.
 //   - done: the freeze committed (DEBUG hold entered, or a benign raced kill /
 //     fatal refusal); hstate/herr carry the cycle outcome.
-//   - neither: refused without committing (audit-write failure); keep listening.
+//   - neither: the command was for an earlier cycle; keep listening.
 func (c *run) freezeForDebug(ctx context.Context, cmd Command,
 	finishListening func(cycle.Outcome, string),
 ) (done bool, racedLine string, hstate State, herr error) {
@@ -975,12 +959,8 @@ func (c *run) freezeForDebug(ctx context.Context, cmd Command,
 		return false, "", "", nil
 	}
 
-	// 1. Write-ahead audit.
-	idx, ok := c.appendPending(ctx, cmd, StateListening)
-	if !ok {
-		cmd.reply(DebugKeyReply{Err: errors.New("audit write failed; injection refused")})
-		return false, "", "", nil
-	}
+	// 1. Log the key's fingerprint and append the pending audit entry.
+	idx := c.appendPending(ctx, cmd, StateListening)
 
 	// 2. Drain-check for a raced job marker / idle runner-exit.
 	if line, closed, marker := c.drainListeningLines(); marker {
@@ -1087,12 +1067,8 @@ func (c *run) midJobInject(ctx context.Context, cmd Command) {
 		return
 	}
 
-	// 2. Write-ahead audit.
-	idx, ok := c.appendPending(ctx, cmd, StateJob)
-	if !ok {
-		cmd.reply(DebugKeyReply{Err: errors.New("audit write failed; injection refused")})
-		return
-	}
+	// 2. Log the key's fingerprint and append the pending audit entry.
+	idx := c.appendPending(ctx, cmd, StateJob)
 
 	// 3. Install the key over a separate connection, so the install can't
 	// interrupt the runner proc or the job. Use cctx, NOT jctx (§3).
@@ -1231,12 +1207,9 @@ func (c *run) debugReArm(ctx context.Context, cmd Command,
 		return false
 	}
 
-	// NEW KEY: write the pending audit entry, then install the key.
-	idx, ok := c.appendPending(ctx, cmd, StateDebug)
-	if !ok {
-		cmd.reply(DebugKeyReply{Err: errors.New("audit write failed; injection refused")})
-		return false
-	}
+	// NEW KEY: log the key's fingerprint, append the pending audit entry, and
+	// then install the key.
+	idx := c.appendPending(ctx, cmd, StateDebug)
 	err := c.boundedGuest(ctx, secureSSH, func(bc bounded.Context) error {
 		return c.guest.InstallAuthorizedKey(bc, cmd.PubKey)
 	})

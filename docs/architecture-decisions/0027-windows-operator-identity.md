@@ -8,7 +8,7 @@ The daemon records who is calling. On Windows, it also checks that the caller is
 
 ## Decision
 
-**The code stores an operator's identity as text,** a user ID on macOS or a SID on Windows. The API and the audit files keep their numeric user ID field and add a `sid` field for Windows. Access lists and audit files stay on one host, so nothing has to compare the two kinds.
+**The code stores an operator's identity as text,** a user ID on macOS or a SID on Windows. The API and the cycle records keep their numeric user ID field and add a `sid` field for Windows. Access lists and cycle records stay on one host, so nothing has to compare the two kinds.
 
 **On Windows, clients connect through a named pipe.** The system daemon's pipe is `\\.\pipe\runnyd`, and each user's own daemon has a pipe with a different name. The daemon briefly impersonates the client to read its SID from the connection. The client allows this only for identification, so the daemon can't act as the client.
 

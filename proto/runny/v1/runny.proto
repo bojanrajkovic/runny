@@ -346,8 +346,8 @@ message CycleRecord {
   string runner_version = 15;
   // Absolute path of this cycle's artifact directory on the daemon host —
   // the directory that holds cycle.json and any retained post-mortem files.
-  // Clients MUST NOT synthesize this from started+cycle_id: crash-orphan
-  // records have a Started that does not match the directory name.
+  // Clients must use this path instead of building one from started and
+  // cycle_id.
   string cycle_dir = 16;
   // Why the cycle ended: "success" | "failure" | "recycle" (operator) |
   // "max_idle" (LISTENING reached limits.max_idle; routine recycle) |

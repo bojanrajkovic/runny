@@ -69,7 +69,7 @@ Anyone who can change `config.yaml` has full control of the daemon. They can set
 ### Records of what operators do
 
 - **Commands:** the daemon's log records who ran `pause`, `resume`, `recycle`, or `reload`.
-- **Debug sessions:** `runnyctl why` shows each key's fingerprint, the operator who added it, and what the slot was doing at the time. runny also saves a log of the SSH session.
+- **Debug sessions:** before runnyd adds a key to a guest, it logs the key's fingerprint, the operator, and what the slot is doing. When the cycle ends, runnyd saves the same details in the cycle's record, and `runnyctl why` shows them. runnyd also saves a log of the SSH session.
 
 **These records don't protect against a dishonest operator,** who can change the files or turn off the session log from inside the guest. To enforce recording, build an image where `sshd` starts the recorder and operators log in to an account without `sudo`.
 

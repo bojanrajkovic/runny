@@ -24,7 +24,7 @@ runny destroys a guest as soon as something goes wrong, so the evidence is usual
 
 **runnyd checks that the slot hasn't changed since your command arrived.** If a job starts before runnyd adds the key, runnyd rejects the command and asks you to run it again. Otherwise, you could add a key to a running job without knowing.
 
-**runnyd writes an audit record before it touches the guest.** The record includes the operator's account, and it's still there after a crash. `runnyctl why` shows it, and the job's own record says that an operator's key was present. runnyd also records the session.
+**runnyd logs the operator's account and the key's fingerprint before it touches the guest.** When the cycle ends, runnyd writes the cycle's record, which lists each key. If a key was added while a job was running, the job's details in that record include the key's fingerprint. `runnyctl why` shows the record. runnyd also records the session.
 
 **Anyone who can use the daemon's socket can use `debug`.** They already control the daemon, so another check wouldn't protect anything.
 

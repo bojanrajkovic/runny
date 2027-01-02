@@ -630,7 +630,7 @@ func (s *Server) Why(ctx context.Context, req *runnyv1.WhyRequest) (*runnyv1.Why
 	}
 	// The store is keyed by the RESOLVED slot name: req may carry a runner
 	// name, which as a store key would silently read an empty directory.
-	recs, err := s.Stores(slot.Name()).Recent(n, slot.Status().CycleID)
+	recs, err := s.Stores(slot.Name()).Recent(n)
 	if err != nil {
 		return nil, err
 	}

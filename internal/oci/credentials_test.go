@@ -342,8 +342,8 @@ func TestRejectedTokenRequestNamesCredentialFileAndKey(t *testing.T) {
 	requireCredentialHint(t, err, ref.Host)
 }
 
-// A registry that can't be reached is a network problem, so the error doesn't
-// send the operator to the credential file.
+// Credentials don't cause a refused connection, so the error omits the
+// credential hint.
 func TestUnreachableRegistryErrorOmitsCredentialHint(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	ref := Ref{Host: strings.TrimPrefix(srv.URL, "http://"), Name: "test/image", Tag: "latest"}
@@ -355,6 +355,6 @@ func TestUnreachableRegistryErrorOmitsCredentialHint(t *testing.T) {
 		t.Fatal("expected a connection error")
 	}
 	if strings.Contains(err.Error(), "auths entry") {
-		t.Fatalf("a connection error should not mention credentials, got: %v", err)
+		t.Fatalf("a connection error should omit the credential hint, got: %v", err)
 	}
 }

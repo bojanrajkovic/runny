@@ -603,8 +603,8 @@ func (c *Client) transportFor(ctx context.Context, ref Ref) (http.RoundTripper, 
 	rt, err = transport.NewWithContext(obs.WithHTTPClass(ctx, obs.HTTPRegistryToken), reg, auth, c.base,
 		[]string{"repository:" + ref.Name + ":pull"})
 	if err != nil {
-		// Only a rejected request points at the credentials. A network error
-		// has a different cause, so it gets no hint.
+		// Missing or wrong credentials cause a 401 or 403, so only those errors
+		// include the credential hint. A network error has a different cause.
 		var rejected *transport.Error
 		if errors.As(err, &rejected) && (rejected.StatusCode == http.StatusUnauthorized || rejected.StatusCode == http.StatusForbidden) {
 			return nil, fmt.Errorf("authenticating to %s: %w (%s)", ref.Host, err, credentialHint(ref.Host))

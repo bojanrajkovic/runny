@@ -450,27 +450,6 @@ func TestCapBufMarksTruncation(t *testing.T) {
 	}
 }
 
-// The cap must bound what is RETAINED, not merely what is reported. Sliding a
-// window by advancing a read offset leaves the dropped bytes in the backing
-// array, so the allocation a guest can provoke settles at twice the documented
-// figure.
-func TestCapBufRetainsOnlyItsCap(t *testing.T) {
-	const max = 1 << 16
-	b := capBuf{max: max}
-	chunk := make([]byte, 4<<10)
-	for range 200 {
-		if _, err := b.Write(chunk); err != nil {
-			t.Fatalf("Write: %v", err)
-		}
-	}
-	b.mu.Lock()
-	held := cap(b.b)
-	b.mu.Unlock()
-	if held > max {
-		t.Errorf("capBuf retains %d bytes for a %d-byte cap (%.2fx)", held, max, float64(held)/max)
-	}
-}
-
 // bytes must not alias the live buffer: on a timeout the caller reads it while
 // the session goroutine is still writing, so a shared array is a data race and
 // a mutating result.

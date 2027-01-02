@@ -67,38 +67,6 @@ func snapshotTree(t *testing.T, root string) []string {
 	return out
 }
 
-func TestCheckRunnerNamespace(t *testing.T) {
-	const note = "longest possible"
-	short := &home.Config{Pools: []home.PoolConfig{{Name: "mac", Count: 1}}}
-	long := &home.Config{Pools: []home.PoolConfig{{Name: strings.Repeat("p", 64), Count: 1}}}
-	cases := []struct {
-		name     string
-		prefix   string
-		cfg      *home.Config
-		wantOK   bool
-		wantNote bool
-	}{
-		{"saved prefix, short pool name", "host-00112233", short, true, false},
-		{"saved prefix, long pool name", "host-00112233", long, false, false},
-		{"worst-case prefix, short pool name", home.WorstCasePrefix(), short, true, true},
-		{"worst-case prefix, long pool name", home.WorstCasePrefix(), long, false, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c := checkRunnerNamespace(tc.prefix, tc.cfg)
-			if c.OK != tc.wantOK {
-				t.Errorf("OK = %v, want %v (detail %q)", c.OK, tc.wantOK, c.Detail)
-			}
-			if !strings.Contains(c.Detail, tc.prefix) {
-				t.Errorf("detail = %q, want it to include the prefix %q", c.Detail, tc.prefix)
-			}
-			if got := strings.Contains(c.Detail, note); got != tc.wantNote {
-				t.Errorf("detail = %q, want the worst-case note: %v", c.Detail, tc.wantNote)
-			}
-		})
-	}
-}
-
 // instance-id is a hostname slug plus four random bytes — not a secret, and it
 // sits inside a 0700 home. 0600 predates the artifact-mode loosening and is
 // what turns a stray root-created id into a permanent startup failure for the

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -267,6 +268,38 @@ func TestLoadConfigValidation(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("%s: err = %v, want containing %q", tc.name, err, tc.wantErr)
 		}
+	}
+}
+
+func TestLoadConfigPoolNameLength(t *testing.T) {
+	cases := []struct {
+		name    string
+		nameLen int
+		count   int
+		wantErr string // empty when the config is valid
+	}{
+		{"19 characters and count 9 use all 20", 19, 9, ""},
+		{"19 characters and count 10 are one over", 19, 10, "too long by 1"},
+		{"20 characters and count 1 are one over", 20, 1, "too long by 1"},
+		{"18 characters and count 10 use all 20", 18, 10, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.NewReplacer(
+				"name: mac", "name: "+strings.Repeat("p", tc.nameLen),
+				"count: 2", "count: "+strconv.Itoa(tc.count),
+			).Replace(minimalConfig)
+			_, err := LoadConfig(writeConfig(t, body))
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Errorf("err = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %v, want containing %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 

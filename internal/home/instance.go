@@ -3,7 +3,6 @@ package home
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,41 +15,24 @@ func (d Dir) InstanceIDPath() string { return filepath.Join(string(d), "instance
 
 var slugNonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
 
-// maxRunnerName is GitHub's runner-name length cap (generate-jitconfig
-// rejects longer names with a non-retryable 422).
-const maxRunnerName = 64
-
-// ValidateRunnerNames rejects any pool whose worst-case assembled runner
-// name — <prefix>-<pool>-<count>-<cycle8> — would exceed GitHub's limit.
-// Checked at startup with the real prefix (covers a hand-edited
-// instance-id too): without this, the 422 surfaces as a permanent
-// MINT_JIT backoff loop with no hint that the NAME is the problem.
-func ValidateRunnerNames(prefix string, pools []PoolConfig) error {
-	var errs []error
-	for _, p := range pools {
-		worst := fmt.Sprintf("%s-%s-%d-%s", prefix, p.Name, p.Count, "00000000")
-		if over := len(worst) - maxRunnerName; over > 0 {
-			errs = append(errs, fmt.Errorf(
-				"pool %q: runner names like %q exceed GitHub's %d-char limit by %d — shorten the pool name (the %q prefix is derived from the hostname)",
-				p.Name, worst, maxRunnerName, over, prefix,
-			))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// maxHostnameSlug caps the hostname slug in a derived instance prefix, and
-// instanceTailLen is the hex-encoded random tail (4 bytes). Together they bound
-// the length of any hostname-derived prefix: <=maxHostnameSlug + 1 + instanceTailLen.
+// A runner name is <hostname slug>-<random tail>-<pool>-<number>-<cycle ID>, where
+// the number is between 1 and the pool's count. GitHub rejects a name longer than
+// maxRunnerName every time, so a slot with a longer name could never start a runner.
 const (
+	maxRunnerName   = 64
 	maxHostnameSlug = 24
-	instanceTailLen = 8
+	instanceTailLen = 8 // 4 random bytes in hex
+	cycleIDLen      = 8 // 4 random bytes in hex, from cycle.NewID
+
+	// maxPoolNameAndCount is the room left for a pool's name and the digits of its
+	// count, after the longest possible prefix, the cycle ID, and the 3 dashes that
+	// separate the prefix, the pool, the number, and the cycle ID.
+	maxPoolNameAndCount = maxRunnerName - (maxHostnameSlug + 1 + instanceTailLen) - 3 - cycleIDLen
 )
 
-// ReadInstancePrefix returns the persisted runner-name prefix WITHOUT generating
-// one — for read-only callers (the config-compat gate) that must not create
-// instance-id as a side effect. Returns ("", false) when none is persisted or it
-// can't be read, so a caller falls back to WorstCasePrefix rather than failing.
+// ReadInstancePrefix returns the saved runner-name prefix, or ("", false) if it
+// can't read one. Unlike InstancePrefix, it never creates instance-id. Startup calls
+// it to find leftover guests before it creates the prefix.
 func (d Dir) ReadInstancePrefix() (string, bool) {
 	b, err := os.ReadFile(d.InstanceIDPath())
 	if err != nil {
@@ -60,16 +42,6 @@ func (d Dir) ReadInstancePrefix() (string, bool) {
 		return s, true
 	}
 	return "", false
-}
-
-// WorstCasePrefix returns the longest runner-name prefix a hostname-derived
-// InstancePrefix can produce: a max-length slug plus the random tail. The
-// stateless config-compat gate validates against this when it can't read the
-// persisted prefix, so it may over-refuse a borderline config but can never
-// green-light one the daemon's real (<= this length) prefix would reject at
-// startup — the gate must never under-estimate the prefix into a false OK.
-func WorstCasePrefix() string {
-	return strings.Repeat("a", maxHostnameSlug) + "-" + strings.Repeat("0", instanceTailLen)
 }
 
 // slugHostname reduces a hostname to a GitHub-runner-name-safe token: the

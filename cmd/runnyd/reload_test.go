@@ -205,7 +205,7 @@ func TestReloadRefusesUnparseableConfig(t *testing.T) {
 	configPath := writeTestConfigFile(t, []byte("pools: [\n"))
 	d, _, _ := newTestDrainer(t, &stubSlot{st: jobSt})
 	var mu sync.Mutex
-	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, "host-00112233", d, nil, "test", "")
+	res := runReload(t.Context(), &mu, slog.New(slog.DiscardHandler), home.Dir(t.TempDir()), configPath, d, nil, "test", "")
 	if res.Accepted || len(res.FailedChecks) != 1 || res.FailedChecks[0].Name != "config-parse" {
 		t.Errorf("got accepted=%v checks=%+v, want a config-parse failure", res.Accepted, res.FailedChecks)
 	}
@@ -215,8 +215,6 @@ func TestReloadRefusesUnparseableConfig(t *testing.T) {
 }
 
 func TestExitConfigVerdict(t *testing.T) {
-	prefix := home.WorstCasePrefix()
-
 	validPath := writeTestConfigFile(t, validConfigYAML(t, 1, "exit"))
 	badKeyPath := writeTestConfigFile(t, []byte(`pools:
   - name: mac
@@ -232,18 +230,18 @@ func TestExitConfigVerdict(t *testing.T) {
 	unparseablePath := writeTestConfigFile(t, []byte("pools: [\n"))
 
 	t.Run("a valid config lets the daemon exit", func(t *testing.T) {
-		if ok, d := exitConfigVerdict(validPath, prefix); !ok {
+		if ok, d := exitConfigVerdict(validPath); !ok {
 			t.Errorf("got ok=false detail=%q, want ok", d)
 		}
 	})
 	t.Run("a missing GitHub App key keeps the daemon up", func(t *testing.T) {
-		ok, d := exitConfigVerdict(badKeyPath, prefix)
+		ok, d := exitConfigVerdict(badKeyPath)
 		if ok || !strings.Contains(d, "github-client") {
 			t.Errorf("got ok=%v detail=%q, want a github-client failure", ok, d)
 		}
 	})
 	t.Run("a config that doesn't parse keeps the daemon up", func(t *testing.T) {
-		ok, d := exitConfigVerdict(unparseablePath, prefix)
+		ok, d := exitConfigVerdict(unparseablePath)
 		if ok || !strings.Contains(d, "no longer parses") {
 			t.Errorf("got ok=%v detail=%q, want a parse failure", ok, d)
 		}
@@ -258,7 +256,7 @@ func TestPreflightReloadRefusesUnparseableConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("pools: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sha, failed, warnings := preflightReload(context.Background(), dir, path, "host-00112233")
+	sha, failed, warnings := preflightReload(context.Background(), dir, path)
 	if sha == "" {
 		t.Error("sha empty for a readable (if unparseable) file")
 	}
@@ -315,7 +313,7 @@ func TestMakeDoctorConfigDrift(t *testing.T) {
 	cancel()
 	drift := func() socket.DoctorCheck {
 		t.Helper()
-		for _, c := range makeDoctor(dir, path, cfg, nil, "host-00112233")(ctx) {
+		for _, c := range makeDoctor(dir, path, cfg, nil)(ctx) {
 			if c.Name == "config-drift" {
 				return c
 			}

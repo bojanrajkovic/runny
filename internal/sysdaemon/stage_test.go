@@ -90,6 +90,8 @@ func TestPlanStageRejectsDifferentKeysWithTheSameFileName(t *testing.T) {
 	}{
 		{"neither key is in the home folder", filepath.Join(opHome, "one", "app.pem"), filepath.Join(opHome, "two", "app.pem")},
 		{"one key is already in the home folder", filepath.Join(homeDir, "app.pem"), filepath.Join(opHome, "app.pem")},
+		// macOS and Windows disks ignore case by default, so the second copy would replace the first.
+		{"the names differ only in case", filepath.Join(opHome, "one", "app.pem"), filepath.Join(opHome, "two", "App.pem")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := []byte("a: " + tc.first + "\nb: " + tc.second + "\n")
@@ -99,9 +101,9 @@ func TestPlanStageRejectsDifferentKeysWithTheSameFileName(t *testing.T) {
 			}}
 			plan, err := PlanStage(raw, cfg, homeDir, opHome)
 			if err == nil {
-				t.Fatalf("PlanStage accepted two different keys named app.pem: %+v", plan.Keys)
+				t.Fatalf("PlanStage accepted two different keys with the same file name: %+v", plan.Keys)
 			}
-			for _, want := range []string{"pools mac1 and mac2", "named app.pem"} {
+			for _, want := range []string{"pools mac1 and mac2", tc.first, tc.second, "the same file name"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error %q doesn't contain %q", err, want)
 				}

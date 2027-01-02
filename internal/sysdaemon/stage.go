@@ -34,15 +34,15 @@ type StagePlan struct {
 // absolute, relative to the working directory, or relative to operatorHome if it
 // starts with ~/. Then PlanStage plans one copy, to homeDir/<basename>, for each
 // distinct key file outside homeDir. If two different files have the same
-// basename, PlanStage returns an error, because one would overwrite the other in
-// homeDir. This includes a file that's already in homeDir.
+// basename, ignoring case, PlanStage returns an error, because one would
+// overwrite the other in homeDir. This includes a file that's already in homeDir.
 //
 // PlanStage replaces each authored path in the raw config bytes with the path of
 // its copy, because remarshaling the YAML would strip the schema modeline and
 // comments.
 func PlanStage(rawConfig []byte, cfg *home.Config, homeDir, operatorHome string) (StagePlan, error) {
 	type source struct{ pool, path string }
-	byBasename := map[string]source{} // the last pool to use each basename
+	byBasename := map[string]source{} // the last pool to use each lowercased basename
 	dstByRaw := map[string]string{}   // authored path -> path to write in the config
 	var keys []KeyCopy
 	for _, p := range cfg.Pools {
@@ -52,13 +52,15 @@ func PlanStage(rawConfig []byte, cfg *home.Config, homeDir, operatorHome string)
 			return StagePlan{}, fmt.Errorf("pool %s: private_key_path: %w", p.Name, err)
 		}
 		base := filepath.Base(src)
-		prev, taken := byBasename[base]
+		// macOS and Windows disks ignore case by default, so App.pem would replace app.pem.
+		folded := strings.ToLower(base)
+		prev, taken := byBasename[folded]
 		if taken && filepath.Clean(prev.path) != filepath.Clean(src) {
-			return StagePlan{}, fmt.Errorf("pools %s and %s: private_key_path: %s and %s are both named %s, "+
-				"but install copies every key into one folder; rename one file and update that pool's private_key_path",
-				prev.pool, p.Name, prev.path, src, base)
+			return StagePlan{}, fmt.Errorf("pools %s and %s: private_key_path: %s and %s have the same file name, "+
+				"ignoring case, and install copies every key into one folder; rename one file and update that pool's "+
+				"private_key_path", prev.pool, p.Name, prev.path, src)
 		}
-		byBasename[base] = source{p.Name, src}
+		byBasename[folded] = source{p.Name, src}
 		dst := filepath.Join(homeDir, base)
 		if filepath.Dir(src) == homeDir {
 			dst = src // already in the home folder, so install doesn't copy it

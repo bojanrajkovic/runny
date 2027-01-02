@@ -197,10 +197,7 @@ func basicOnlyRegistry(t *testing.T, wantUser, wantPass string) (*httptest.Serve
 	return srv, Ref{Host: host, Name: "test/image", Tag: "latest"}
 }
 
-// A Basic challenge must send the credentials straight back to the registry.
-// Routing it through the token dance fails: its realm is a human label, not a
-// token endpoint.
-func TestGetRetriesBasicChallengeAgainstRegistry(t *testing.T) {
+func TestGetSendsCredentialsToBasicRegistry(t *testing.T) {
 	_, ref := basicOnlyRegistry(t, "alice", "hunter2")
 	auth := base64.StdEncoding.EncodeToString([]byte("alice:hunter2"))
 	writeDockerConfig(t, fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, ref.Host, auth))
@@ -211,120 +208,135 @@ func TestGetRetriesBasicChallengeAgainstRegistry(t *testing.T) {
 	}
 }
 
-// With no credentials configured, a Basic challenge must fail with a message
-// naming the cause -- not the token flow's "missing realm", which describes
-// nothing an operator can act on.
-func TestGetBasicChallengeWithoutCredentialsIsLegible(t *testing.T) {
+// requireCredentialHint checks that err tells the operator which credential
+// file and key to look at.
+func requireCredentialHint(t *testing.T, err error, host string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected an authentication error")
+	}
+	if want := fmt.Sprintf("auths entry keyed exactly %q in %s", host, CredentialConfigPath()); !strings.Contains(err.Error(), want) {
+		t.Fatalf("error should contain %q, got: %v", want, err)
+	}
+}
+
+func TestGetUnauthorizedNamesCredentialFileAndKey(t *testing.T) {
 	_, ref := basicOnlyRegistry(t, "alice", "hunter2")
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
 
-	c := NewClient()
-	_, _, _, err := c.fetchManifest(t.Context(), ref)
-	if err == nil {
-		t.Fatal("expected an error with no credentials configured")
-	}
-	if !strings.Contains(err.Error(), "Basic authentication") {
-		t.Fatalf("error should name Basic auth as the cause, got: %v", err)
-	}
+	_, err := NewClient().Resolve(testCtx(t), ref)
+	requireCredentialHint(t, err, ref.Host)
 }
 
-// Go copies Authorization across a redirect on a hostname match without
-// comparing schemes, so an https registry answering 302 to http on the same
-// host would re-send the credential in the clear -- a static registry
-// password, not a scoped token. The client must refuse the hop.
-func TestClientRefusesPlaintextRedirect(t *testing.T) {
-	var leaked string
-	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		leaked = r.Header.Get("Authorization")
-	}))
-	t.Cleanup(plain.Close)
-
-	// A non-loopback Host header is what makes this a downgrade rather than
-	// the permitted local-registry case; the request still dials the test
-	// server, but the URL the redirect policy sees is a public-looking http one.
-	target := "http://registry.example.com" + "/v2/"
-	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// redirectingRegistry answers its ping with a Basic challenge and redirects
+// every other request to target.
+func redirectingRegistry(t *testing.T, target string) Ref {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Registry Realm"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		http.Redirect(w, r, target, http.StatusFound)
 	}))
-	t.Cleanup(redirector.Close)
-
-	c := NewClient()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, redirector.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.SetBasicAuth("alice", "hunter2")
-	resp, err := c.hc.Do(req)
-	if err == nil {
-		resp.Body.Close()
-		t.Fatal("expected the plaintext redirect to be refused")
-	}
-	if !strings.Contains(err.Error(), "plaintext") {
-		t.Fatalf("error should name the plaintext downgrade, got: %v", err)
-	}
-	if leaked != "" {
-		t.Fatalf("credentials leaked over cleartext: %q", leaked)
-	}
-}
-
-// A cross-host HTTPS redirect is legitimate -- registries hand blobs off to a
-// CDN that way -- and must NOT be refused by the downgrade guard.
-func TestClientAllowsCrossHostHTTPSRedirect(t *testing.T) {
-	c := NewClient()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://registry.example.com/v2/", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.hc.CheckRedirect(req, nil); err != nil {
-		t.Fatalf("https redirect should be allowed, got: %v", err)
-	}
-}
-
-// TestFetchTokenSendsBasicAuth checks fetchToken's wiring directly: when a
-// matching DOCKER_CONFIG entry exists for the challenge's registry host, the
-// token request must carry it as Basic auth.
-func TestFetchTokenSendsBasicAuth(t *testing.T) {
-	var gotAuth string
-	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		_, _ = w.Write([]byte(`{"token":"anon-token"}`))
-	}))
-	t.Cleanup(tokenSrv.Close)
-
-	ref := Ref{Host: "registry.example.com", Name: "test/image", Tag: "latest"}
+	t.Cleanup(srv.Close)
+	ref := Ref{Host: strings.TrimPrefix(srv.URL, "http://"), Name: "test/image", Tag: "latest"}
 	auth := base64.StdEncoding.EncodeToString([]byte("alice:hunter2"))
 	writeDockerConfig(t, fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, ref.Host, auth))
+	return ref
+}
 
-	c := NewClient()
-	challenge := fmt.Sprintf(`Bearer realm=%q,service="fake"`, tokenSrv.URL)
-	if err := c.fetchToken(t.Context(), ref, challenge); err != nil {
-		t.Fatalf("fetchToken: %v", err)
+func TestClientRefusesPlaintextRedirect(t *testing.T) {
+	ref := redirectingRegistry(t, "http://registry.example.com/manifest")
+
+	_, err := NewClient().Resolve(testCtx(t), ref)
+	if err == nil {
+		t.Fatal("expected the plaintext redirect to be refused")
 	}
-	if gotAuth != "Basic "+auth {
-		t.Fatalf("token request Authorization = %q, want %q", gotAuth, "Basic "+auth)
+	if !strings.Contains(err.Error(), "refusing plaintext HTTP to registry.example.com") {
+		t.Fatalf("error should name the plaintext host, got: %v", err)
 	}
 }
 
-// TestFetchTokenNoAuthWithoutConfig checks the flip side: with no matching
-// credentials configured, the token request must carry no Authorization
-// header at all -- the anonymous-pull path this package has always had.
-func TestFetchTokenNoAuthWithoutConfig(t *testing.T) {
+// Registries redirect blob requests to a CDN on another host. The client must
+// follow the redirect without sending the registry's credentials there.
+func TestClientAllowsCrossHostHTTPSRedirect(t *testing.T) {
 	var gotAuth string
-	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	cdn := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		_, _ = w.Write([]byte(`{"token":"anon-token"}`))
+		_, _ = w.Write([]byte(`{"layers":[]}`))
 	}))
-	t.Cleanup(tokenSrv.Close)
-
-	t.Setenv("DOCKER_CONFIG", t.TempDir())
-	ref := Ref{Host: "registry.example.com", Name: "test/image", Tag: "latest"}
+	t.Cleanup(cdn.Close)
+	ref := redirectingRegistry(t, cdn.URL)
 
 	c := NewClient()
-	challenge := fmt.Sprintf(`Bearer realm=%q,service="fake"`, tokenSrv.URL)
-	if err := c.fetchToken(t.Context(), ref, challenge); err != nil {
-		t.Fatalf("fetchToken: %v", err)
+	c.base = httpsOnlyTransport{cdn.Client().Transport} // trusts the CDN's certificate
+	if _, err := c.Resolve(testCtx(t), ref); err != nil {
+		t.Fatalf("https redirect should be allowed, got: %v", err)
 	}
 	if gotAuth != "" {
-		t.Fatalf("token request Authorization = %q, want none", gotAuth)
+		t.Fatalf("CDN received Authorization %q, want none", gotAuth)
 	}
+}
+
+// bearerRegistry serves one empty manifest behind a Bearer challenge. The
+// token handler answers its token requests.
+func bearerRegistry(t *testing.T, token http.HandlerFunc) Ref {
+	t.Helper()
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("GET /token", token)
+	mux.HandleFunc("GET /v2/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm=%q,service="fake"`, srv.URL+"/token"))
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"layers":[]}`))
+	})
+	return Ref{Host: strings.TrimPrefix(srv.URL, "http://"), Name: "test/image", Tag: "latest"}
+}
+
+func TestTokenRequestCredentials(t *testing.T) {
+	auth := base64.StdEncoding.EncodeToString([]byte("alice:hunter2"))
+	for _, c := range []struct {
+		name       string
+		configured bool
+		want       string
+	}{
+		{"configured credentials reach the token endpoint", true, "Basic " + auth},
+		{"no config sends no Authorization header", false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			gotAuth := "no token request"
+			ref := bearerRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+				gotAuth = r.Header.Get("Authorization")
+				_, _ = w.Write([]byte(`{"token":"test-token"}`))
+			})
+			if c.configured {
+				writeDockerConfig(t, fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, ref.Host, auth))
+			} else {
+				t.Setenv("DOCKER_CONFIG", t.TempDir())
+			}
+
+			if _, err := NewClient().Resolve(testCtx(t), ref); err != nil {
+				t.Fatal(err)
+			}
+			if gotAuth != c.want {
+				t.Fatalf("token request Authorization = %q, want %q", gotAuth, c.want)
+			}
+		})
+	}
+}
+
+func TestRejectedTokenRequestNamesCredentialFileAndKey(t *testing.T) {
+	ref := bearerRegistry(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "denied", http.StatusUnauthorized)
+	})
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+
+	_, err := NewClient().Resolve(testCtx(t), ref)
+	requireCredentialHint(t, err, ref.Host)
 }

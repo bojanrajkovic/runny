@@ -34,7 +34,7 @@ const (
 	HTTPGitHubRunnerList     HTTPClass = "github.runner-list"      // runner listing (teardown safety check, sweeps)
 	HTTPGitHubRunnerDelete   HTTPClass = "github.runner-delete"    // runner deregistration
 	HTTPGitHubRunnerDownload HTTPClass = "github.runner-downloads" // runner-tarball asset resolve
-	HTTPRegistryToken        HTTPClass = "registry.token"          // registry bearer-token challenge
+	HTTPRegistryToken        HTTPClass = "registry.token"          // registry auth: /v2/ ping + bearer-token fetch
 	HTTPRegistryManifest     HTTPClass = "registry.manifest"       // manifest GET (resolve)
 	HTTPRegistryBlob         HTTPClass = "registry.blob"           // layer blob GET (pull-scoped, not cycle-scoped)
 	HTTPTarballDownload      HTTPClass = "tarball.download"        // the runner-tarball GET itself

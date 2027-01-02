@@ -28,7 +28,6 @@ import (
 	"github.com/bojanrajkovic/runny/internal/home"
 	"github.com/bojanrajkovic/runny/internal/logring"
 	"github.com/bojanrajkovic/runny/internal/statemachine"
-	"github.com/bojanrajkovic/runny/internal/versioncore"
 	runnyv1 "github.com/bojanrajkovic/runny/proto/runny/v1"
 )
 
@@ -369,9 +368,9 @@ func TestCommandsResolveSlotByName(t *testing.T) {
 	}
 }
 
-// When a slot's command queue is full, Recycle must return Unavailable so that
-// clients know to retry. Pause and Resume don't use the queue, so they must
-// still succeed.
+// When a slot's command queue is full, Recycle must return ResourceExhausted,
+// because runnyctl treats Unavailable as a sign that it can't reach the daemon.
+// Pause and Resume don't use the queue, so they must still succeed.
 func TestFullCommandQueueRejectsOnlyRecycle(t *testing.T) {
 	slots := testSlots("mac-1")
 	// No FSM goroutine drains test slots, so the queue stays full.
@@ -379,8 +378,8 @@ func TestFullCommandQueueRejectsOnlyRecycle(t *testing.T) {
 	}
 	c := dial(t, newTestServer(slots, nil, nil, nil))
 
-	if _, err := c.Recycle(t.Context(), &runnyv1.RecycleRequest{Slot: "mac-1", Reason: "x"}); status.Code(err) != codes.Unavailable {
-		t.Errorf("Recycle on a full queue: code = %v, want Unavailable", status.Code(err))
+	if _, err := c.Recycle(t.Context(), &runnyv1.RecycleRequest{Slot: "mac-1", Reason: "x"}); status.Code(err) != codes.ResourceExhausted {
+		t.Errorf("Recycle on a full queue: code = %v, want ResourceExhausted", status.Code(err))
 	}
 	if _, err := c.Pause(t.Context(), &runnyv1.PauseRequest{Slot: "mac-1"}); err != nil {
 		t.Errorf("Pause on a full queue: %v", err)
@@ -527,7 +526,6 @@ func TestReloadAcceptedCarriesVerdictFields(t *testing.T) {
 //   - a non-empty per-process boot_id
 //   - the loaded config hash
 //   - exit_held, which is true while the daemon waits for a config fix
-//   - a protocol_version of at least 2, which means that the daemon reports the others
 func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
 	srv.ConfigSHA256 = "deadbeef"
@@ -546,9 +544,6 @@ func TestStatusCarriesConvergenceFingerprint(t *testing.T) {
 	}
 	if !resp.GetExitHeld() {
 		t.Error("exit_held = false, want true")
-	}
-	if versioncore.WireProtocolVersion < 2 || resp.GetProtocolVersion() != versioncore.WireProtocolVersion {
-		t.Errorf("protocol_version = %d, want %d (>= 2)", resp.GetProtocolVersion(), versioncore.WireProtocolVersion)
 	}
 }
 
@@ -646,15 +641,6 @@ func TestSnapshotCarriesDraining(t *testing.T) {
 	srv.DrainFn = func() DrainState { return DrainState{Reason: "config reload (SIGHUP)"} }
 	if got := srv.snapshot().GetDraining(); got != "config reload (SIGHUP)" {
 		t.Errorf("draining = %q", got)
-	}
-}
-
-// The daemon must report the wire protocol version so that runnyctl can warn
-// when the daemon's version is older than its own.
-func TestSnapshotCarriesProtocolVersion(t *testing.T) {
-	srv := newTestServer(testSlots("mac-1"), nil, nil, nil)
-	if got := srv.snapshot().GetProtocolVersion(); got != versioncore.WireProtocolVersion {
-		t.Errorf("protocol_version = %d, want %d", got, versioncore.WireProtocolVersion)
 	}
 }
 

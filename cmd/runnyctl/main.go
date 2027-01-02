@@ -18,7 +18,6 @@ import (
 
 	"github.com/rivo/uniseg"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -112,29 +111,18 @@ func run() error {
 	kctx.BindTo(ctx, (*context.Context)(nil))
 	kctx.Bind(c)
 	err = kctx.Run()
-	// codes.Unavailable is overloaded: a transport/dial failure (the daemon was
-	// never reached), a LIVE daemon's application response ("slot is not accepting
-	// commands"), and a stream that broke after connecting all use it. Only the
-	// first warrants the home-aware hint. The daemon "answered" if a stream
-	// received a record (c.connected — survives the connection leaving Ready on a
-	// mid-stream death) OR the connection is currently Ready (the one-shot
-	// app-level case, daemon alive). Otherwise the bare error stands.
-	if shouldHint(err, c.connected || conn.GetState() == connectivity.Ready) {
+	if shouldHint(err, c.connected) {
 		return connHint(err, socketPath, socketPresent(socketPath))
 	}
 	return err
 }
 
-// shouldHint reports whether a command's terminal error warrants the home-aware
-// connection hint: only a transport/dial failure (the daemon never answered this
-// invocation), never an application-level Unavailable or a post-connection
-// stream break. daemonAnswered folds the two "the daemon was reached" signals —
-// a stream that received at least one record, and a currently-Ready connection
-// (the one-shot app-level Unavailable case, daemon still alive). A daemon death
-// mid-stream is excluded by the stream signal, since gRPC moves the connection
-// out of Ready before Recv surfaces the error.
-func shouldHint(err error, daemonAnswered bool) bool {
-	return !daemonAnswered && status.Code(err) == codes.Unavailable
+// shouldHint reports whether to add the connection hint to a command's error.
+// gRPC returns Unavailable in two cases: runnyctl can't reach the daemon, or a
+// stream breaks after it delivers records. The hint helps only in the first
+// case. connected is true if a stream delivered a record.
+func shouldHint(err error, connected bool) bool {
+	return !connected && status.Code(err) == codes.Unavailable
 }
 
 // connHint augments a transport/dial-time gRPC Unavailable with a home-aware
@@ -158,10 +146,9 @@ type ctl struct {
 	json   bool
 	out    io.Writer
 	err    io.Writer
-	// connected latches true once a streaming command has received at least one
-	// record — proof the daemon answered, so a later mid-stream Unavailable keeps
-	// the bare error instead of the connection hint. A current-Ready check can't
-	// see this: gRPC leaves Ready before the stream's terminal error surfaces.
+	// connected is true after a streaming command receives a record. If the
+	// stream then breaks, runnyctl prints the error without the connection hint,
+	// because it did reach the daemon.
 	connected bool
 }
 

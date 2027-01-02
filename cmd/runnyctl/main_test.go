@@ -1143,23 +1143,23 @@ func TestRecycleGuardsDebugAndJob(t *testing.T) {
 	}
 }
 
-// shouldHint is the decision: only a transport/dial failure (the daemon never
-// answered this invocation) earns the hint. codes.Unavailable is overloaded — a
-// LIVE daemon also returns it for application conditions ("slot is not accepting
-// commands"), and a stream that broke after connecting surfaces it too — so an
-// Unavailable over a daemon that answered (a Ready conn, OR a stream that
-// received a record; both fold into daemonAnswered) must NOT be hinted. A
-// non-Unavailable error never is.
+// runnyctl prints the hint only when it can't reach the daemon. If a stream
+// breaks after delivering a record, gRPC also returns Unavailable, but runnyctl
+// must not print the hint. It also must not print the hint for
+// ResourceExhausted, which the daemon returns when a slot's command buffer is
+// full.
 func TestShouldHint(t *testing.T) {
 	unavail := status.Error(codes.Unavailable, "x")
 	if !shouldHint(unavail, false) {
-		t.Error("a transport-time Unavailable (daemon never answered) must be hinted")
+		t.Error("shouldHint = false for Unavailable before any record, want true")
 	}
 	if shouldHint(unavail, true) {
-		t.Error("an Unavailable after the daemon answered (app-level, or mid-stream) must NOT be hinted")
+		t.Error("shouldHint = true for Unavailable after a stream delivered a record, want false")
 	}
-	if shouldHint(status.Error(codes.FailedPrecondition, "x"), false) {
-		t.Error("a non-Unavailable error must never be hinted")
+	for _, code := range []codes.Code{codes.FailedPrecondition, codes.ResourceExhausted} {
+		if shouldHint(status.Error(code, "x"), false) {
+			t.Errorf("shouldHint = true for %v, want false", code)
+		}
 	}
 	if shouldHint(nil, false) {
 		t.Error("nil must never be hinted")

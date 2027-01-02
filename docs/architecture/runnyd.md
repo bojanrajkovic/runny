@@ -100,7 +100,7 @@ If the hash is different, someone edited the file during the drain, and `runnyct
 
 After the daemon accepts the reload, `runnyctl` polls the daemon's status once a second. By default, `runnyctl` waits as long as the drain takes, because a job can run for hours. To set a limit, add `--timeout`. If you press Ctrl-C or the wait reaches the `--timeout` limit, `runnyctl` stops waiting, but the daemon still finishes the reload.
 
-`runnyctl` also stops waiting if no daemon answers for 90 seconds. To change that limit, set `--respawn-timeout`. If the old daemon answers again, the 90 seconds start over.
+`runnyctl` also stops waiting if no daemon answers for 90 seconds. If the old daemon answers again, the 90 seconds start over.
 
 [ADR-0017](../architecture-decisions/0017-confirming-reload-convergence.md) lists the alternatives.
 

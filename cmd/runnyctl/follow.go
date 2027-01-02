@@ -26,11 +26,12 @@ const (
 	probeCallTimeout = 2 * time.Second
 	// restartPollInterval is the time between status polls during a reload.
 	restartPollInterval = time.Second
+	// restartTimeout limits how long runnyctl waits while no daemon answers.
+	restartTimeout = 90 * time.Second
 )
 
 // waitOpts holds the limits that the operator can set on a reload's wait.
 type waitOpts struct {
-	respawnTimeout time.Duration // how long to wait while no daemon answers
 	overallTimeout time.Duration // limit on the reload and the wait (0 = none)
 }
 
@@ -75,7 +76,7 @@ func (c *ctl) reloadWait(ctx context.Context, reason string, opts waitOpts) erro
 		_ = c.renderReload(resp)
 	}
 
-	st, msg, err := c.awaitRestart(ctx, resp, opts.respawnTimeout)
+	st, msg, err := c.awaitRestart(ctx, resp, restartTimeout)
 
 	if c.json {
 		emitErr := c.emitReloadWait(resp, st)

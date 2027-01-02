@@ -134,11 +134,10 @@ func (winioBackend) closeHandle(handle syscall.Handle) error {
 // parent — the per-slot ephemeral-disk clone for the windows host path, the
 // APFS-clonefile analog: near-instant regardless of parent size, since a
 // fresh differencing child carries no payload blocks of its own, only a
-// live block-level dependency on parent (see internal/images/prune.go's
-// parent-reference check, which exists because of that dependency). A
-// single bounded syscall, no polling. child must NOT end up NTFS-sparse —
-// Hyper-V rejects sparse VHDX files — and it doesn't: go-winio's
-// CreateDiffVhd sets no sparse flag, confirmed empirically (see
+// live block-level dependency on parent. To protect that parent, prune keeps
+// the image bundle of every slot that has a guest (see liveKeepSets in
+// cmd/runnyd). child must NOT end up NTFS-sparse — Hyper-V rejects sparse VHDX
+// files — and it doesn't: go-winio's CreateDiffVhd sets no sparse flag, confirmed empirically (see
 // winioBackend.createDifferencing). Also grants the VM group access to both parent
 // (read) and child (read-write) — without it, a bare compute system's Start
 // fails once it tries to actually attach the chain.

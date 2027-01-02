@@ -52,7 +52,6 @@ go_library(
         "//internal/statemachine",
         "//internal/tart",
         "//internal/telemetry",
-        "//internal/vhdx",
         "//proto/runny/v1:runny",
         "@io_opentelemetry_go_otel//:otel",
     ] + select({

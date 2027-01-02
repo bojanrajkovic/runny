@@ -830,10 +830,10 @@ func (c *run) emitAuditAppend(ctx context.Context) {
 	obs.Emit(ctx, obs.Event{Kind: obs.KindAuditAppend, Audit: auditEvent(c.rec.InjectedKeys[len(c.rec.InjectedKeys)-1])})
 }
 
-// appendPending logs that an operator's key is about to be installed and appends
-// a "pending" audit entry. It returns the entry's index for updateAudit. Call it
-// before the first guest command: cycle.json is written only when the cycle
-// ends, so if the daemon crashes, the log line is the only record of the key.
+// appendPending logs that runnyd is about to install an operator's key, and
+// appends a "pending" audit entry. It returns the entry's index for updateAudit.
+// Call it before the first guest command. runnyd writes cycle.json only when the
+// cycle ends, so after a crash the log line is the only record of the key.
 func (c *run) appendPending(ctx context.Context, cmd Command, state State) int {
 	attrs := []any{
 		"cycle", c.rec.CycleID, "state", state,
@@ -876,15 +876,15 @@ func (c *run) updateAudit(ctx context.Context, idx int, outcome, errStr string) 
 }
 
 // appendAudit appends entry to the cycle's audit entries and emits an
-// AuditAppend event. Use it for an entry that doesn't precede a key install,
-// such as a refusal or a re-arm. Before an install, call appendPending.
+// AuditAppend event. Use it for events that don't install a key, such as a
+// re-arm or a disarm. Before an install, call appendPending.
 func (c *run) appendAudit(ctx context.Context, entry cycle.InjectedKey) {
 	c.rec.InjectedKeys = append(c.rec.InjectedKeys, entry)
 	c.emitAuditAppend(ctx)
 }
 
-// auditDisarm appends a "disarmed" audit entry and logs why the run canceled an
-// armed hold before it reached DEBUG.
+// auditDisarm records that the run canceled an armed hold before the slot
+// entered DEBUG. It writes the cause to a "disarmed" audit entry and to the log.
 func (c *run) auditDisarm(ctx context.Context, cause string, level slog.Level) {
 	c.appendAudit(ctx, cycle.InjectedKey{
 		Injected: time.Now(),
@@ -903,10 +903,9 @@ func (c *run) auditDisarm(ctx context.Context, cause string, level slog.Level) {
 // backing array). Replacing the JobInfo with a fresh copy + fresh slice leaves
 // every snapshot a reader already holds immutable, and never mutates a slice
 // another goroutine is reading. It then notifies watchers (like
-// clearArmedStatus/setArmedStatus). When an install fails and the key may still
-// be on the guest, the caller makes no other status change, so without this
-// notification clients that watch the status wouldn't learn about the key until
-// something else changed.
+// clearArmedStatus/setArmedStatus). An install can fail and still leave the key
+// on the guest. The caller makes no other status change in that case, so clients
+// that watch the status learn about the key from this notification.
 func (c *run) recordOperatorKey(fp string) {
 	c.cell.update(func(st *Status) {
 		j := *c.rec.Job
@@ -960,7 +959,7 @@ func (c *run) freezeForDebug(ctx context.Context, cmd Command,
 		return false, "", "", nil
 	}
 
-	// 1. Log the key and append the pending audit entry.
+	// 1. Log the key's fingerprint and append the pending audit entry.
 	idx := c.appendPending(ctx, cmd, StateListening)
 
 	// 2. Drain-check for a raced job marker / idle runner-exit.
@@ -1068,7 +1067,7 @@ func (c *run) midJobInject(ctx context.Context, cmd Command) {
 		return
 	}
 
-	// 2. Log the key and append the pending audit entry.
+	// 2. Log the key's fingerprint and append the pending audit entry.
 	idx := c.appendPending(ctx, cmd, StateJob)
 
 	// 3. Install the key over a separate connection, so the install can't
@@ -1208,7 +1207,8 @@ func (c *run) debugReArm(ctx context.Context, cmd Command,
 		return false
 	}
 
-	// NEW KEY: log it and append the pending audit entry, then install the key.
+	// NEW KEY: log the key's fingerprint, append the pending audit entry, and
+	// then install the key.
 	idx := c.appendPending(ctx, cmd, StateDebug)
 	err := c.boundedGuest(ctx, secureSSH, func(bc bounded.Context) error {
 		return c.guest.InstallAuthorizedKey(bc, cmd.PubKey)

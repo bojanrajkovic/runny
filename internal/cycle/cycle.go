@@ -228,8 +228,8 @@ func (s Store) WriteArtifact(r *Record, name string, data []byte) error {
 // Recent reads the slot's n newest cycle dirs, or all of them if n is 0, and
 // returns their records, newest first. It skips a dir that has no readable
 // cycle.json, so it can return fewer than n records. The daemon writes
-// cycle.json when a cycle ends, so a running cycle has none, and neither does a
-// cycle that a daemon crash cut short.
+// cycle.json when a cycle ends, so Recent skips the running cycle and any cycle
+// that a daemon crash interrupted.
 func (s Store) Recent(n int) ([]*Record, error) {
 	names, err := s.dirNamesNewestFirst()
 	if err != nil {
@@ -249,7 +249,7 @@ func (s Store) Recent(n int) ([]*Record, error) {
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "cycle.json"))
 		if err != nil {
-			continue // skip the dir, so that one bad dir doesn't fail Why
+			continue // one dir without a readable cycle.json must not make Why fail
 		}
 		var r Record
 		if err := json.Unmarshal(raw, &r); err != nil {

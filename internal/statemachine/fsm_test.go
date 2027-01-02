@@ -770,12 +770,9 @@ func assertCycleFramed(t *testing.T, events []obs.Event, rec *cycle.Record) {
 // ---- tests -------------------------------------------------------------------
 
 // TestRecordOperatorKeyNotifiesWatchers pins that recording an operator debug
-// key pushes the updated audit to StreamStatus subscribers. The ambiguous
-// install-failure path records the (possibly-installed) key and makes no other
-// status change — without a notify here, a watching client never sees that a
-// privileged key may be live on the guest until some unrelated status change
-// happens to fire. A silently-withheld security fact is exactly the failure
-// mode this project exists to kill.
+// key pushes the updated audit to StreamStatus subscribers. When an install
+// fails, the key may still be on the guest, and the run makes no other status
+// change.
 func TestRecordOperatorKeyNotifiesWatchers(t *testing.T) {
 	job := &cycle.JobInfo{Name: "build"}
 	rec := &cycle.Record{Job: job}
@@ -2232,7 +2229,7 @@ func TestDebugKeyInstallLogsFingerprintAndOperator(t *testing.T) {
 	want := `level=INFO msg="about to install an operator's debug key" cycle=` + cycleID +
 		` state=LISTENING fingerprint=SHA256:testfp comment=op@host reason=test operator_uid=503 operator_user=bob`
 	if !strings.Contains(logs.String(), want) {
-		t.Errorf("log has no line with %q:\n%s", want, logs.String())
+		t.Errorf("log doesn't contain %q:\n%s", want, logs.String())
 	}
 }
 

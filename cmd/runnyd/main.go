@@ -614,9 +614,7 @@ func runPrune(ctx context.Context, apply bool, slots []*statemachine.Slot, dir h
 			skips = append(skips, socket.PruneSkip{Ref: pool.Image, Reason: "image ref parse failed: " + err.Error()})
 			continue
 		}
-		// Use ref.String() (canonical, tag-free for digest-pinned refs) so
-		// refDirName matches the on-disk path, not pool.Image which may carry
-		// a tag that sanitizeRef fails to strip when a digest is also present.
+		// Build the folder name from ref.String(), as the pull does.
 		refDirName := filepath.Base(dir.ImageRefDir(ref.String()))
 		displayRef := pool.Image
 		if i := strings.IndexByte(displayRef, '@'); i >= 0 {

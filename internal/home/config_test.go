@@ -393,6 +393,23 @@ func TestPaths(t *testing.T) {
 	}
 }
 
+// ImageRefDir must return the same folder for every form of one reference,
+// because the pull and prune build the folder name from different forms.
+func TestImageRefDirIgnoresTagAndDigest(t *testing.T) {
+	d := Dir(filepath.Join("h", ".runny"))
+	want := filepath.Join(string(d), "images", "reg.example.com:5000_team_image")
+	for _, ref := range []string{
+		"reg.example.com:5000/team/image",
+		"reg.example.com:5000/team/image:1.2",
+		"reg.example.com:5000/team/image@sha256:abc",
+		"reg.example.com:5000/team/image:1.2@sha256:abc",
+	} {
+		if got := d.ImageRefDir(ref); got != want {
+			t.Errorf("ImageRefDir(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
 // The home is fixed at ~/.runny derived from $HOME: a set RUNNY_HOME must be
 // ignored (the inverse of the removed override), not honored.
 func TestResolveIgnoresEnvAndIsHomeRooted(t *testing.T) {

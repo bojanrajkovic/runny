@@ -163,6 +163,34 @@ func TestPlanStageSubstringPathsDoNotCorruptEachOther(t *testing.T) {
 	}
 }
 
+func TestPlanStageRewritesEachPathOnce(t *testing.T) {
+	homeDir, opHome := stageFixture(t)
+	inHome := filepath.Join(homeDir, "my-app.pem")
+	for _, tc := range []struct {
+		name   string
+		second string // "app.pem", the first pool's path, is the end of this path's file name
+	}{
+		{"the second key is outside homeDir", "keys/my-app.pem"},
+		{"the second key is already in homeDir", inHome},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte("a: app.pem\nb: " + tc.second + "\n")
+			cfg := &home.Config{Pools: []home.PoolConfig{
+				poolWithKey("mac1", "app.pem"),
+				poolWithKey("mac2", tc.second),
+			}}
+			plan, err := PlanStage(raw, cfg, homeDir, opHome)
+			if err != nil {
+				t.Fatalf("PlanStage: %v", err)
+			}
+			want := "a: " + filepath.Join(homeDir, "app.pem") + "\nb: " + inHome + "\n"
+			if string(plan.Config) != want {
+				t.Errorf("config:\n got %q\nwant %q", plan.Config, want)
+			}
+		})
+	}
+}
+
 func TestPlanStagePreservesModelineAndComments(t *testing.T) {
 	homeDir, opHome := stageFixture(t)
 	src := filepath.Join(opHome, "app.pem")

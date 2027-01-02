@@ -24,10 +24,10 @@ type ensureResult struct {
 }
 
 // imagePuller runs one pull of one image bundle directory and sends the result,
-// success or error, to every current subscriber. One per destDir, tracked in
-// pullerRegistry. oci.PullTo also lets only one pull write to a directory at a
-// time (pullLocks). The puller adds the shared result: when a pull fails, the
-// slots waiting on it all receive that error instead of each repeating the pull.
+// success or error, to every current subscriber. pullerRegistry contains at most
+// one puller per destDir. oci.PullTo already uses pullLocks to let only one pull
+// write to a directory at a time. With that lock alone, each waiting slot would
+// repeat a failed pull in turn, so the puller sends the error to all of them.
 type imagePuller struct {
 	destDir string
 	ref     oci.Ref // pinned to the resolved digest
@@ -185,9 +185,8 @@ func (p *imagePuller) finish(res ensureResult) {
 }
 
 // run is the puller goroutine. It attempts the pull once and sends the result
-// to every subscriber. A panic is converted into a terminal error so subscribers
-// can never hang waiting on a dead puller (the silent-failure shape this project
-// kills).
+// to every subscriber. It converts a panic to an error, so subscribers don't wait
+// forever on a dead puller.
 //
 // Not every return path calls finish() (see the two ctx.Err() checks below):
 // the last subscriber leaving before the attempt resolves is a deliberate

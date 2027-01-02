@@ -45,9 +45,8 @@ import (
 // predicts the pull guard.
 const FixedPullHeadroom = 2 << 30 // 2 GiB
 
-// DiskHeadroomError is returned by a pull refused at the pre-flight disk guard:
-// the uncompressed image plus RequiredHeadroom(ImageBytes) does not fit in the
-// destination filesystem.
+// DiskHeadroomError is the error that PullTo returns when the destination
+// filesystem has less free space than NeedBytes returns.
 type DiskHeadroomError struct {
 	Ref        string
 	ImageBytes int64 // uncompressed image size
@@ -59,7 +58,7 @@ func (e *DiskHeadroomError) Error() string {
 		e.Ref, HumanBytes(int64(e.NeedBytes())), HumanBytes(e.ImageBytes), HumanBytes(e.FreeBytes))
 }
 
-// NeedBytes is the free space that PullTo requires before it starts: the
+// NeedBytes returns the free space that PullTo requires: the size of the
 // uncompressed image plus RequiredHeadroom(ImageBytes).
 func (e *DiskHeadroomError) NeedBytes() uint64 {
 	return uint64(e.ImageBytes) + RequiredHeadroom(e.ImageBytes)

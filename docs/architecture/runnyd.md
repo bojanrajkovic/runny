@@ -52,7 +52,7 @@ A failure in any state between `BACKOFF` and `TEARDOWN` also leads to `TEARDOWN`
 
 Three choices aren't obvious from the code:
 
-- **Slots that need the same image share one download.** If the download fails, they all get the same error. When the disk is too full, the error gives the needed and free sizes, and `runnyctl status` and `runnyctl why` show it. Each slot then waits in `BACKOFF` and tries again. [ADR-0021](../architecture-decisions/0021-shared-image-pull.md) explains why.
+- **Slots that need the same image share one download.** If the download fails, every slot receives the same error, waits in `BACKOFF`, and tries again. When the disk is too full, the error includes the needed and free sizes. `runnyctl status` and `runnyctl why` show the error. [ADR-0021](../architecture-decisions/0021-shared-image-pull.md) explains why.
 - **Each cycle copies the downloaded runner into the slot's folder.** If slots installed it straight from the download cache, cleaning the cache could delete a file that a slot is about to install.
 - **runny ignores the runner that comes with an image.** GitHub rejects old runners, and a runner that serves a single job can't update itself.
 

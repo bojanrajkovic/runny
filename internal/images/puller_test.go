@@ -27,8 +27,7 @@ func testProto(dir string, attempt func(context.Context) (string, error)) *image
 	}
 }
 
-// testAcquire subscribes to a puller for dir that runs attempt. It uses the
-// puller registry and run without a live image registry.
+// testAcquire subscribes to a puller for dir that runs attempt.
 func testAcquire(t *testing.T, dir string, report func(string),
 	attempt func(context.Context) (string, error),
 ) (chan ensureResult, func()) {
@@ -112,9 +111,9 @@ func TestPullerPrepareBundleDiskFailureWipesDestDir(t *testing.T) {
 	}
 }
 
-// A pull that fails because the disk is short runs one attempt, and every
-// subscriber receives that attempt's error.
-func TestPullerShortDiskFailsEverySubscriberAfterOneAttempt(t *testing.T) {
+// When the image doesn't fit on the disk, the puller tries once and sends the
+// error to every subscriber.
+func TestPullerSendsHeadroomErrorToEverySubscriberAfterOneAttempt(t *testing.T) {
 	dir := t.TempDir()
 	short := &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
 	var calls atomic.Int32
@@ -396,9 +395,9 @@ func TestPullerHTTPTrafficCarriesPullScope(t *testing.T) {
 	}
 }
 
-// A progress line from the pull (p.report) lands as a KindDetail on the pull
-// scope — runny.progress.last is visible against the pull, not just each
-// subscribing cycle.
+// p.report emits each progress line as a KindDetail event on the pull's scope,
+// so runny.progress.last appears on the pull as well as on each subscribing
+// cycle.
 func TestPullerEmitsDetailUnderPullScope(t *testing.T) {
 	dir := t.TempDir()
 	cap := &eventCapture{}
@@ -540,9 +539,9 @@ func TestPullerCancelledEmitsNoFinishedEvent(t *testing.T) {
 	}
 }
 
-// A pull that fails because the disk is short emits KindPullFinished, not
-// KindPullAbandoned: the error is a result.
-func TestPullerShortDiskEmitsFinishedNotAbandoned(t *testing.T) {
+// A pull that fails with a DiskHeadroomError has a result, so the puller emits
+// KindPullFinished and not KindPullAbandoned.
+func TestPullerHeadroomErrorEmitsFinishedNotAbandoned(t *testing.T) {
 	dir := t.TempDir()
 	cap := &eventCapture{}
 	attempt := func(ctx context.Context) (string, error) {
@@ -552,7 +551,7 @@ func TestPullerShortDiskEmitsFinishedNotAbandoned(t *testing.T) {
 	defer rel()
 	recvWithin(t, sub, time.Second)
 
-	time.Sleep(50 * time.Millisecond) // run's deferred check comes after the result
+	time.Sleep(50 * time.Millisecond) // wait for run's deferred check, which runs after the result is sent
 	var finished, abandoned int
 	for _, e := range cap.all() {
 		switch e.Kind {

@@ -698,10 +698,10 @@ func TestDiskGuardReturnsTypedError(t *testing.T) {
 	}
 }
 
-// The message names the space the pull needs, which is more than the image's
-// size. With only the image's size, it could say that a pull needs 100 GiB and
-// that 101 GiB is free.
-func TestDiskHeadroomErrorNamesNeededSpace(t *testing.T) {
+// The message includes the space that the pull needs, which is more than the
+// image's size. If it included only the image's size, it could say that a pull
+// needs 100 GiB and that 101 GiB is free, which looks like enough.
+func TestDiskHeadroomErrorIncludesNeededSpace(t *testing.T) {
 	need := "102.0 GiB"
 	if runtime.GOOS == "windows" {
 		need = "202.0 GiB" // the VHDX conversion needs a second copy of the image

@@ -261,11 +261,13 @@ func (d Dir) Ensure() error {
 // sanitizeRef makes an OCI reference filesystem-safe:
 // ghcr.io/cirruslabs/macos-tahoe-xcode:26.3 -> ghcr.io_cirruslabs_macos-tahoe-xcode.
 // The tag is dropped — the digest component of the bundle path is the identity.
+// sanitizeRef removes the digest before the tag, because the digest has a
+// colon of its own.
 func sanitizeRef(ref string) string {
-	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
+	if i := strings.IndexByte(ref, '@'); i >= 0 {
 		ref = ref[:i]
 	}
-	if i := strings.IndexByte(ref, '@'); i >= 0 {
+	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
 		ref = ref[:i]
 	}
 	return strings.ReplaceAll(ref, "/", "_")

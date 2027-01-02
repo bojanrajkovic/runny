@@ -1,7 +1,6 @@
 package sysdaemon
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -71,20 +70,22 @@ func PlanStage(rawConfig []byte, cfg *home.Config, homeDir, operatorHome string)
 		dstByRaw[raw] = dst
 	}
 
-	// Replace the longest authored paths first, because one path can contain
-	// another. Replacing "app.pem" first would corrupt "app.pem.d/key.pem".
+	// One path can contain another: "app.pem" is inside "app.pem.d/key.pem" and
+	// "keys/my-app.pem". The Replacer tries the paths in argument order at each
+	// position, so the sort puts the longest path first. The Replacer reads the
+	// config once and doesn't search the text that it writes. pairs also maps
+	// each unchanged path to itself, so that a shorter path can't match inside it.
 	raws := make([]string, 0, len(dstByRaw))
 	for raw := range dstByRaw {
 		raws = append(raws, raw)
 	}
 	sort.Slice(raws, func(a, b int) bool { return len(raws[a]) > len(raws[b]) })
-	out := rawConfig
+	pairs := make([]string, 0, 2*len(raws))
 	for _, raw := range raws {
-		if dst := dstByRaw[raw]; dst != raw {
-			out = bytes.ReplaceAll(out, []byte(raw), []byte(dst))
-		}
+		pairs = append(pairs, raw, dstByRaw[raw])
 	}
-	return StagePlan{Config: out, Keys: keys}, nil
+	out := strings.NewReplacer(pairs...).Replace(string(rawConfig))
+	return StagePlan{Config: []byte(out), Keys: keys}, nil
 }
 
 // expandKeyPath resolves an authored private_key_path to an absolute source:

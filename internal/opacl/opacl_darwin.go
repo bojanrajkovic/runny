@@ -67,13 +67,6 @@ import (
 	"github.com/bojanrajkovic/runny/internal/bounded"
 )
 
-// maxACLOperators limits how many entries ListIDs reads from one ACL.
-// read_acl_allow_uids drops entries beyond this limit without an error, and those
-// operators couldn't connect to the socket. The limit is far above any expected
-// number of operators. A complete fix would return an error when the list is
-// truncated.
-const maxACLOperators = 1024
-
 // ListIDs reads homeDir's ACL for ALLOW-user-with-write entries and returns
 // the raw uids as decimal strings (os/user.User.Uid's platform-native
 // convention), skipping the per-entry user.LookupId resolution List does —
@@ -82,7 +75,9 @@ const maxACLOperators = 1024
 func ListIDs(homeDir string) ([]string, error) {
 	cpath := C.CString(homeDir)
 	defer C.free(unsafe.Pointer(cpath))
-	var buf [maxACLOperators]C.uint32_t
+	// macOS limits an access list to ACL_MAX_ENTRIES entries, so buf has room for
+	// every entry.
+	var buf [C.ACL_MAX_ENTRIES]C.uint32_t
 	n := int(C.read_acl_allow_uids(cpath, &buf[0], C.int(len(buf))))
 	if n < 0 {
 		return nil, nil // no ACL, or unreadable: no operators

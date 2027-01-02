@@ -233,6 +233,10 @@ const maxOutput = 64 << 20
 // offset into a bytes.Buffer: Buffer only compacts once its array reaches twice
 // what it holds, so a sliding window settles at ~2x max and the allocation a
 // guest can provoke is double the documented cap.
+//
+// max limits the bytes that capBuf keeps, not the array that holds them.
+// append rounds its allocations up, so a large array can be about a quarter
+// bigger than max.
 type capBuf struct {
 	mu      sync.Mutex
 	b       []byte
@@ -251,14 +255,6 @@ func (c *capBuf) Write(p []byte) (int, error) {
 	if over := len(c.b) + len(p) - c.max; over > 0 {
 		c.dropped += over
 		c.b = append(c.b[:0], c.b[over:]...) // copy handles the overlap
-	}
-	// Grow geometrically but never past max. Plain append rounds its
-	// allocation up, so the array a guest can provoke would sit above the cap
-	// this type exists to enforce; small captures still stay small.
-	if need := len(c.b) + len(p); need > cap(c.b) {
-		grown := make([]byte, len(c.b), min(max(2*cap(c.b), need), c.max))
-		copy(grown, c.b)
-		c.b = grown
 	}
 	c.b = append(c.b, p...)
 	return len(p), nil

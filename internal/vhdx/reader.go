@@ -3,12 +3,9 @@
 // CreateVirtualDiskFlagFullPhysicalAllocation) rather than a hand-rolled
 // [MS-VHDX] writer: the native API produces spec-perfect structure by
 // construction, eliminating an entire class of binary-format bugs a
-// from-scratch writer would risk. This file (the structural reader) is
-// pure Go with no Windows dependency: it exists to verify Convert's output
-// shape in cross-platform-buildable tests, and is written against the same
-// [MS-VHDX] spec sections (Protocol Revision 8.0, 2024-04-23) a
-// differencing-disk parent-locator reader would need, so that work can
-// reuse it rather than re-deriving the region/metadata table walk.
+// from-scratch writer would risk. This file is pure Go and builds on every
+// host. Its Read function checks whether a pulled disk is already a VHDX, and
+// follows [MS-VHDX] Protocol Revision 8.0 (2024-04-23).
 package vhdx
 
 import (
@@ -24,7 +21,7 @@ import (
 var castagnoliTable = crc32.MakeTable(crc32.Castagnoli)
 
 // mustGUID parses a well-known spec GUID string at package-init time; the
-// six calls below are compile-time-known literals, never user input.
+// calls below pass compile-time-known literals, never user input.
 func mustGUID(s string) guid.GUID {
 	g, err := guid.FromString(s)
 	if err != nil {
@@ -41,10 +38,8 @@ var (
 
 	itemFileParameters     = mustGUID("CAA16737-FA36-4D43-B3B6-33F0AA44E76B")
 	itemVirtualDiskSize    = mustGUID("2FA54224-CD1B-4876-B211-5DBED83BF4B8")
-	itemVirtualDiskID      = mustGUID("BECA12AB-B2E6-4523-93EF-C309E000C746")
 	itemLogicalSectorSize  = mustGUID("8141BF1D-A96F-4709-BA47-F233A8FAAB5F")
 	itemPhysicalSectorSize = mustGUID("CDA348C7-445D-4471-9CC9-E9885251C556")
-	itemParentLocator      = mustGUID("A8D35F2D-B30B-454D-ABF7-D3D84834AB0C")
 )
 
 // guidAt reads the 16-byte Windows-mixed-endian GUID at b[off:off+16].
@@ -96,48 +91,23 @@ func readRegionTable(r io.ReaderAt, offset int64) (rt []byte, ok bool, err error
 // [MS-VHDX] §2.2.1.
 var ErrNotAVHDX = errors.New("vhdx: not a VHDX file (bad file identifier signature)")
 
-// Info summarizes the structural facts [MS-VHDX] requires every VHDX (fixed,
-// dynamic, or differencing — §2.1: the layout is identical) to carry, plus
-// the region locations needed to walk the BAT.
+// Info locates the metadata region of a VHDX. Every VHDX has one, whether it is
+// fixed, dynamic, or differencing (§2.1).
 type Info struct {
-	BlockSize            uint32
-	LeaveBlockAllocated  bool
-	HasParent            bool
-	VirtualDiskSize      uint64
-	LogicalSectorSize    uint32
-	PhysicalSectorSize   uint32
-	BATRegionOffset      uint64
 	MetadataRegionOffset uint64
 	MetadataRegionLength uint32
-
-	// parentLocatorOffset/Length locate the Parent Locator metadata item
-	// (§2.6.2.6) relative to MetadataRegionOffset, when present. Zero when
-	// absent — always the case for a non-differencing disk (HasParent
-	// false), and ParentLocator treats HasParent-true-but-absent as a
-	// malformed file rather than trusting a zero value silently. Unexported:
-	// this is ParentLocator's own lookup, not a structural fact any other
-	// caller of Read needs.
-	parentLocatorOffset uint32
-	parentLocatorLength uint32
 }
 
-// Read parses the region table and metadata table of the VHDX in r,
-// returning the structural facts Info captures. It does not read the BAT or
-// any payload bytes — see ReadBAT.
+// Read parses and validates the region table and metadata table of the VHDX
+// in r. It returns ErrNotAVHDX if r isn't a VHDX, and a different error if r is
+// a malformed VHDX.
 func Read(r io.ReaderAt) (Info, error) {
 	var info Info
 
 	fileID := make([]byte, 8)
 	if _, err := r.ReadAt(fileID, 0); err != nil {
-		// A file too short to even hold an 8-byte signature is exactly as
-		// much "not a VHDX" as one whose signature simply doesn't match --
-		// treat the two the same way, rather than routing a short read
-		// through the generic error path below. This matters beyond Read's
-		// own callers: ParentLocator's production wiring (diskParentOf in
-		// cmd/runnyd) depends on ErrNotAVHDX to classify a non-VHDX file as
-		// "not applicable, skip" rather than "unreadable dependency record,
-		// block the whole prune scan" -- a real file this short would
-		// otherwise silently disable image-bundle pruning system-wide.
+		// A file too short to hold the 8-byte signature isn't a VHDX, so
+		// return the same error as for a wrong signature.
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return info, ErrNotAVHDX
 		}
@@ -176,7 +146,6 @@ func Read(r io.ReaderAt) (Info, error) {
 		length := binary.LittleEndian.Uint32(rt[off+24 : off+28])
 		switch g {
 		case regionBAT:
-			info.BATRegionOffset = fileOffset
 			haveBAT = true
 		case regionMetadata:
 			info.MetadataRegionOffset = fileOffset
@@ -251,44 +220,23 @@ func readMetadata(r io.ReaderAt, info *Info) error {
 			if len(data) < 8 {
 				return errors.New("vhdx: File Parameters item too short")
 			}
-			blockSize := binary.LittleEndian.Uint32(data[0:4])
-			if blockSize == 0 {
-				// A zero BlockSize would divide-by-zero in ChunkRatio (§2.5)
-				// downstream -- reject it here, at the one place untrusted
-				// bytes become a BlockSize, rather than in every caller.
+			if binary.LittleEndian.Uint32(data[0:4]) == 0 {
 				return errors.New("vhdx: File Parameters BlockSize is 0")
 			}
-			info.BlockSize = blockSize
-			flags := binary.LittleEndian.Uint32(data[4:8])
-			info.LeaveBlockAllocated = flags&0x1 != 0
-			info.HasParent = flags&0x2 != 0
 			sawFileParameters = true
 		case itemVirtualDiskSize:
 			if len(data) < 8 {
 				return errors.New("vhdx: Virtual Disk Size item too short")
 			}
-			info.VirtualDiskSize = binary.LittleEndian.Uint64(data[0:8])
 			sawVirtualDiskSize = true
-		case itemVirtualDiskID:
-			// Present and well-formed per §2.6.2.3; not surfaced in Info —
-			// no current caller needs the disk-identity GUID itself.
 		case itemLogicalSectorSize:
 			if len(data) < 4 {
 				return errors.New("vhdx: Logical Sector Size item too short")
 			}
-			info.LogicalSectorSize = binary.LittleEndian.Uint32(data[0:4])
 		case itemPhysicalSectorSize:
 			if len(data) < 4 {
 				return errors.New("vhdx: Physical Sector Size item too short")
 			}
-			info.PhysicalSectorSize = binary.LittleEndian.Uint32(data[0:4])
-		case itemParentLocator:
-			// Not read here -- ParentLocator re-reads at (offset, length)
-			// once it already knows the caller wants a differencing disk's
-			// parent path, avoiding an allocation+copy for every Read call
-			// that doesn't need it.
-			info.parentLocatorOffset = itemOffset
-			info.parentLocatorLength = itemLength
 		}
 	}
 	if !sawFileParameters {
@@ -298,83 +246,4 @@ func readMetadata(r io.ReaderAt, info *Info) error {
 		return errors.New("vhdx: metadata table missing required Virtual Disk Size item")
 	}
 	return nil
-}
-
-// BATEntryState is a BAT entry's low 3 bits. [MS-VHDX] §2.5.1.1 (payload
-// blocks), §2.5.1.2 (sector-bitmap blocks) — the two enums share encodings
-// for the states this package produces/checks (6 fully-present/present is
-// the only state Convert ever writes; state 0, not-present, appears in the
-// interleaved sector-bitmap slots but has no exported name here since no
-// caller compares against it yet).
-type BATEntryState uint8
-
-const (
-	StateFullyPresent BATEntryState = 6 // PAYLOAD_BLOCK_FULLY_PRESENT / SB_BLOCK_PRESENT
-)
-
-// BATEntry is one 8-byte BAT entry, §2.5.1: 3-bit state, 17 reserved bits,
-// 44-bit file offset in 1 MiB units.
-type BATEntry struct {
-	State        BATEntryState
-	FileOffsetMB uint64
-}
-
-// ChunkRatio is the number of payload-block BAT entries per interleaved
-// sector-bitmap slot: Floor(2^23 * LogicalSectorSize / BlockSize) (§2.5).
-// Returns 0 for blockSize == 0 (an invalid disk) rather than dividing by
-// zero — callers already treat a 0 result as an error (ReadBAT).
-func ChunkRatio(logicalSectorSize, blockSize uint32) uint64 {
-	if blockSize == 0 {
-		return 0
-	}
-	return (uint64(1) << 23) * uint64(logicalSectorSize) / uint64(blockSize)
-}
-
-// PayloadBlockCount is Ceil(VirtualDiskSize / BlockSize) (§2.5), computed
-// as a truncating divide plus a conditional +1 rather than the more
-// obvious (virtualDiskSize+blockSize-1)/blockSize, which overflows uint64
-// silently (wrapping to a small, wrong answer) for a virtualDiskSize near
-// math.MaxUint64. Returns 0 for blockSize == 0.
-func PayloadBlockCount(virtualDiskSize uint64, blockSize uint32) uint64 {
-	bs := uint64(blockSize)
-	if bs == 0 {
-		return 0
-	}
-	n := virtualDiskSize / bs
-	if virtualDiskSize%bs != 0 {
-		n++
-	}
-	return n
-}
-
-// ReadBAT reads every BAT entry for the disk info describes — payload
-// blocks and their interleaved sector-bitmap slots (§2.5, Figure 6) — in
-// file order. Entry index i's meaning (payload block N vs. the
-// sector-bitmap slot following chunk N) is recoverable from ChunkRatio and
-// PayloadBlockCount; ReadBAT itself just returns the raw entries.
-func ReadBAT(r io.ReaderAt, info Info) ([]BATEntry, error) {
-	chunkRatio := ChunkRatio(info.LogicalSectorSize, info.BlockSize)
-	if chunkRatio == 0 {
-		return nil, errors.New("vhdx: chunk ratio computed as 0 (bad sector/block size)")
-	}
-	payloadBlocks := PayloadBlockCount(info.VirtualDiskSize, info.BlockSize)
-	if payloadBlocks == 0 {
-		return nil, errors.New("vhdx: virtual disk size / block size implies zero payload blocks")
-	}
-	total := payloadBlocks + (payloadBlocks-1)/chunkRatio
-
-	raw := make([]byte, total*8)
-	if _, err := r.ReadAt(raw, int64(info.BATRegionOffset)); err != nil {
-		return nil, fmt.Errorf("reading BAT (%d entries): %w", total, err)
-	}
-
-	entries := make([]BATEntry, total)
-	for i := range entries {
-		v := binary.LittleEndian.Uint64(raw[i*8 : i*8+8])
-		entries[i] = BATEntry{
-			State:        BATEntryState(v & 0x7),
-			FileOffsetMB: v >> 20,
-		}
-	}
-	return entries, nil
 }

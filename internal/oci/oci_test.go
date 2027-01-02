@@ -184,6 +184,9 @@ func (f *fakeRegistry) start() (*httptest.Server, Ref) {
 		return false
 	}
 	var srvURL string
+	mux.HandleFunc("GET /v2/{$}", func(w http.ResponseWriter, r *http.Request) {
+		requireAuth(w, r, srvURL)
+	})
 	mux.HandleFunc("GET /v2/test/image/manifests/{ref}", func(w http.ResponseWriter, r *http.Request) {
 		if !requireAuth(w, r, srvURL) {
 			return
@@ -492,6 +495,46 @@ func TestSchemeLoopbackExact(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestHTTPSOnlyTransport(t *testing.T) {
+	for _, c := range []struct {
+		name, url string
+		refused   bool
+	}{
+		{"private IP registry", "http://10.0.0.5:5000/v2/", true},
+		{".local registry", "http://registry.local/v2/", true},
+		{".localhost registry", "http://registry.localhost:5000/v2/", true},
+		{"plain HTTP token realm", "http://auth.example.com/token?service=fake", true},
+		{"loopback registry", "http://127.0.0.1:5000/v2/", false},
+		{"HTTPS registry", "https://registry.example.com/v2/", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reached := false
+			rt := httpsOnlyTransport{roundTripFunc(func(*http.Request) (*http.Response, error) {
+				reached = true
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			})}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := rt.RoundTrip(req)
+			if err == nil {
+				resp.Body.Close()
+			}
+			if refused := err != nil; refused != c.refused {
+				t.Errorf("RoundTrip error = %v, want refused = %v", err, c.refused)
+			}
+			if reached == c.refused {
+				t.Errorf("inner transport reached = %v, want %v", reached, !c.refused)
+			}
+		})
+	}
+}
+
 // A cached bundle must pass the consumer's completeness bar, not just have a
 // manifest.json — a manifest next to a missing disk.img once wedged the slot
 // in a permanent fail loop (cache declared complete, Verify rejected it).
@@ -752,9 +795,9 @@ func scopedCtx(t *testing.T) (bounded.Context, func() []obs.Event) {
 	}
 }
 
-// A scoped Resolve narrates the whole auth dance, each round trip with its
-// own class: the anonymous manifest GET answered 401, the token fetch, the
-// authenticated retry — nothing classed "other", nothing invisible.
+// A scoped Resolve emits one event for each round trip, and the event includes
+// the round trip's HTTPClass. The round trips are the ping, which returns 401,
+// then the token fetch, then the manifest GET.
 func TestResolveEmitsClassedHTTPEvents(t *testing.T) {
 	f := newFakeRegistry(t, []byte(`{"os":"darwin"}`), []byte{1}, bytes.Repeat([]byte{7}, 4096))
 	srv, ref := f.start()
@@ -768,12 +811,15 @@ func TestResolveEmitsClassedHTTPEvents(t *testing.T) {
 
 	var got []string
 	for _, e := range captured() {
-		if e.Kind == obs.KindHTTP {
+		// The library tries HTTPS before plain HTTP on a loopback registry.
+		// The HTTPS attempt fails with status 0 and can finish at any point, so
+		// its event has no fixed position. Skip it.
+		if e.Kind == obs.KindHTTP && e.HTTP.Status != 0 {
 			got = append(got, fmt.Sprintf("%s:%d", e.HTTP.Class, e.HTTP.Status))
 		}
 	}
 	want := []string{
-		string(obs.HTTPRegistryManifest) + ":401",
+		string(obs.HTTPRegistryToken) + ":401",
 		string(obs.HTTPRegistryToken) + ":200",
 		string(obs.HTTPRegistryManifest) + ":200",
 	}
@@ -849,6 +895,10 @@ func TestTokenIsNotReusedAcrossRepositoriesOnOneHost(t *testing.T) {
 			}
 		}
 	}
+	mux.HandleFunc("GET /v2/{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm=%q,service="fake"`, srvURL+"/token"))
+		w.WriteHeader(http.StatusUnauthorized)
+	})
 	mux.HandleFunc("GET /v2/proj/first/manifests/{ref}", serve("proj/first"))
 	mux.HandleFunc("GET /v2/proj/second/manifests/{ref}", serve("proj/second"))
 

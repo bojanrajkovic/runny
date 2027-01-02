@@ -984,6 +984,11 @@
           "version": "v5.4.0"
         },
         {
+          "importpath": "github.com/google/go-containerregistry",
+          "sha256": "d1e80d9033113b5877b0b48d02db0fcee02f15d13d7ad61eff1c0cda93eea367",
+          "version": "v0.22.1"
+        },
+        {
           "importpath": "github.com/invopop/jsonschema",
           "sha256": "e89550ff97eaf34011fb06b42dee7c5287734df016438d4d902da9ed74df91f9",
           "version": "v0.14.0"
@@ -1099,6 +1104,16 @@
           "version": "v2.3.0"
         },
         {
+          "importpath": "github.com/docker/cli",
+          "sha256": "c43f3501c5704f110a12749dbcfb94f7c7a5b0d5fd5facb978626d31ce0cb821",
+          "version": "v29.7.2+incompatible"
+        },
+        {
+          "importpath": "github.com/docker/docker-credential-helpers",
+          "sha256": "fa52c94e6d351a9c30a16358af50f2381de1eb386069d76eddc536c4552d713b",
+          "version": "v0.9.3"
+        },
+        {
           "importpath": "github.com/ebitengine/purego",
           "sha256": "b63c9137b0c2608c4cd43a0234cbaeb777bc0d43a29744f2058c1da82b6d358e",
           "version": "v0.11.3"
@@ -1129,9 +1144,19 @@
           "version": "v2.34.0"
         },
         {
+          "importpath": "github.com/opencontainers/go-digest",
+          "sha256": "8de0250a4ba6811f7703fbb499ed889672597699f335b12f47d788d1df087b4a",
+          "version": "v1.0.0"
+        },
+        {
           "importpath": "github.com/pb33f/ordered-map/v2",
           "sha256": "5c38af94bec7726806e49541a7355154967a58e77bdaa69f3797ccf3739c4e39",
           "version": "v2.3.1"
+        },
+        {
+          "importpath": "github.com/sirupsen/logrus",
+          "sha256": "0ae1e8f2e690807fd54e3c2e3cb8326815baa54dbb2b0bf7798c73f3ec061c48",
+          "version": "v1.10.2"
         },
         {
           "importpath": "go.opentelemetry.io/auto/sdk",
@@ -1182,6 +1207,11 @@
           "importpath": "google.golang.org/genproto/googleapis/rpc",
           "sha256": "cc87a436b5812cd113ef688ec9252354ecd570f2f58095ad3d1d45e0a4a15f1a",
           "version": "v0.0.0-20261202194610-22e8acf14972"
+        },
+        {
+          "importpath": "gotest.tools/v3",
+          "sha256": "e9353cd880d398afaacb0ba54e12575213b975f3cd7991d7b42aa3bfe5f6f9d6",
+          "version": "v3.5.2"
         },
         {
           "importpath": "github.com/aymanbagabas/go-udiff",

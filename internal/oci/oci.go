@@ -13,7 +13,6 @@ package oci
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,13 +21,15 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bojanrajkovic/runny/internal/bounded"
@@ -134,13 +135,16 @@ func (d descriptor) uncompressedSize() (int64, error) {
 	return strconv.ParseInt(s, 10, 64)
 }
 
-// Client pulls tart-format images. Auth is the standard registry token
-// dance: 401 challenge → token endpoint → bearer (anonymous pull works for
-// public images). If the token request needs credentials, they come from
-// the docker/oras/skopeo config file (credentials.go) -- no runny-specific
-// login step.
+// Client pulls tart-format images. The go-containerregistry transport
+// authenticates the client's requests with a token or with Basic
+// authentication, depending on the registry's challenge. Credentials come from
+// a static entry in the Docker config file (credentials.go). Without an entry,
+// the client pulls anonymously.
+//
+// A client reads a repository's credentials once, on its first request. Create
+// a client for each operation, so that an edit to the file applies to the next
+// pull.
 type Client struct {
-	hc *http.Client
 	// Progress, when set, receives byte deltas as layer data arrives — the
 	// feed for ENSURE_IMAGE's stall detector (a slow pull is fine, a silent
 	// one is not). It may be invoked CONCURRENTLY from multiple goroutines:
@@ -150,44 +154,22 @@ type Client struct {
 	// progress aggregator and a bounded.Stall, both safe under concurrency.
 	Progress func(bytes int64)
 
+	// base sends every request, including the /v2/ ping and the token request.
+	base http.RoundTripper
+
 	mu sync.Mutex
-	// auth maps host -> the ready-to-send Authorization value, "Bearer <tok>"
-	// or "Basic <b64>". One map for both schemes: the caller only ever wants
-	// "what do I send to this host", and caching the Basic case matters as
-	// much as the Bearer one — an image is hundreds of layer requests, and
-	// re-handshaking each would mean hundreds of deliberate 401s against a
-	// registry that may well be behind rate limiting or fail2ban.
-	// auth is keyed by HOST/NAME, not host: a registry token is scoped to one
-	// repository (scope="repository:<name>:pull"), so a token minted for one
-	// repo is rejected when presented for another on the same registry. Basic
-	// credentials really are per-host, but they are re-derived per repo from
-	// the same file, which costs a map entry and nothing else.
-	auth map[string]string
+	// transports holds one authenticating transport for each host/repository.
+	// A registry token is valid for only one repository. If a client sends
+	// Harbor a token for a different repository, Harbor responds with a
+	// misleading Basic challenge.
+	transports map[string]http.RoundTripper
 }
 
-// maxRedirects matches net/http's own default cap, which setting CheckRedirect
-// replaces rather than augments.
-const maxRedirects = 10
-
 func NewClient() *Client {
-	// No global timeout: pulls are long; ctx bounds them.
-	hc := &http.Client{Timeout: 0, Transport: &obs.HTTPTransport{}}
-	// Go copies Authorization across a redirect whenever the HOST matches,
-	// comparing hostnames only and never schemes — so a registry answering
-	// https with a 302 to http on the same host would have the client re-send
-	// the credential in the clear. That leaks a static registry password, not
-	// merely a scoped token. Refuse the downgrade instead; cross-host HTTPS
-	// redirects (blobs handed off to a CDN) are untouched.
-	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= maxRedirects {
-			return fmt.Errorf("stopped after %d redirects", maxRedirects)
-		}
-		if req.URL.Scheme != "https" && !isLoopbackHost(req.URL.Host) {
-			return fmt.Errorf("refusing redirect to plaintext %s: credentials would be sent in the clear", req.URL.Redacted())
-		}
-		return nil
+	return &Client{
+		base:       httpsOnlyTransport{&obs.HTTPTransport{}},
+		transports: map[string]http.RoundTripper{},
 	}
-	return &Client{hc: hc, auth: map[string]string{}}
 }
 
 // Resolve returns the manifest digest for a ref (tag → digest, or the pinned
@@ -558,164 +540,88 @@ func (b *boundedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// get performs one GET, handling the 401 challenge in either of the two forms
-// registries use. Bearer (ghcr, most hosted registries) is the token dance:
-// exchange credentials at the challenge realm for a token, retry with it.
-// Basic (a bare Distribution behind htpasswd) has no token endpoint at all —
-// the credentials go straight back to the registry on the retry. Every caller
-// states the round trip's class here — a new call site cannot compile without
-// one.
+// get performs one authenticated GET. Every caller passes the request's
+// telemetry class, so a new call site can't compile without one.
 func (c *Client) get(ctx context.Context, class obs.HTTPClass, ref Ref, u, accept string) (*http.Response, error) {
-	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequestWithContext(obs.WithHTTPClass(ctx, class), http.MethodGet, u, nil)
-		if err != nil {
-			return nil, err
-		}
-		if accept != "" {
-			req.Header.Set("Accept", accept)
-		}
-		c.mu.Lock()
-		sent := c.auth[authKey(ref)]
-		c.mu.Unlock()
-		if sent != "" {
-			req.Header.Set("Authorization", sent)
-		}
-		resp, err := c.hc.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			challenge := resp.Header.Get("WWW-Authenticate")
-			_ = resp.Body.Close()
-			if sent != "" {
-				// Whatever we presented was rejected -- an expired token, most
-				// likely. Drop it so the challenge below is answered afresh
-				// instead of re-sending the credential that just failed.
-				c.mu.Lock()
-				delete(c.auth, authKey(ref))
-				c.mu.Unlock()
-			}
-			if isBasicChallenge(challenge) {
-				user, pass, ok := credentialsFor(ref.Host)
-				if !ok {
-					// Distinguish the two ways this lands. With nothing sent,
-					// the registry genuinely wants a password. Having sent one,
-					// the registry is rejecting it -- and some registries
-					// (Harbor) answer a rejected Bearer token with a Basic
-					// challenge, so blaming missing credentials would send the
-					// operator hunting for an auths entry that was never the
-					// problem.
-					if sent != "" {
-						return nil, fmt.Errorf("GET %s: %s rejected the credential presented for this repository and asked for Basic authentication instead; no credentials are configured (an auths entry keyed exactly %q in %s would be used if this repository is private)",
-							u, ref.Host, ref.Host, CredentialConfigPath())
-					}
-					return nil, fmt.Errorf("GET %s: registry requires Basic authentication and no credentials are configured for %s (expected an auths entry keyed exactly %q in %s)",
-						u, ref.Host, ref.Host, CredentialConfigPath())
-				}
-				c.mu.Lock()
-				c.auth[authKey(ref)] = "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
-				c.mu.Unlock()
-				continue
-			}
-			if err := c.fetchToken(ctx, ref, challenge); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-			_ = resp.Body.Close()
-			// A 401 that survived the challenge dance is nearly always a
-			// missing or mis-keyed credential, and the docs promise the log
-			// says so. Name the exact file and key rather than leaving the
-			// operator a bare status code.
-			if resp.StatusCode == http.StatusUnauthorized {
-				return nil, fmt.Errorf("GET %s: HTTP %d: %s (if this image is private, check for an auths entry keyed exactly %q in %s)",
-					u, resp.StatusCode, b, ref.Host, CredentialConfigPath())
-			}
-			return nil, fmt.Errorf("GET %s: HTTP %d: %s", u, resp.StatusCode, b)
-		}
-		return resp, nil
+	rt, err := c.transportFor(ctx, ref)
+	if err != nil {
+		return nil, err
 	}
+	req, err := http.NewRequestWithContext(obs.WithHTTPClass(ctx, class), http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	// No client timeout: pulls are long, and ctx limits them.
+	resp, err := (&http.Client{Transport: rt}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, fmt.Errorf("GET %s: HTTP %d: %s (%s)", u, resp.StatusCode, b, credentialHint(ref.Host))
+		}
+		return nil, fmt.Errorf("GET %s: HTTP %d: %s", u, resp.StatusCode, b)
+	}
+	return resp, nil
 }
 
-// fetchToken handles `WWW-Authenticate: Bearer realm="...",service="...",scope="..."`.
-func (c *Client) fetchToken(ctx context.Context, ref Ref, challenge string) error {
-	ctx = obs.WithHTTPClass(ctx, obs.HTTPRegistryToken)
-	params := parseChallenge(challenge)
-	realm := params["realm"]
-	if realm == "" {
-		return fmt.Errorf("registry challenge missing realm: %q", challenge)
-	}
-	// The realm is registry-controlled and the minted token flows back in
-	// our requests: refuse to chase it over plaintext (loopback excepted,
-	// matching the registry scheme convention above).
-	if u, err := url.Parse(realm); err != nil {
-		return fmt.Errorf("registry challenge realm %q: %w", realm, err)
-	} else if u.Scheme != "https" && !isLoopbackHost(u.Host) {
-		return fmt.Errorf("registry challenge realm %q is not https", realm)
-	}
-	q := url.Values{}
-	if s := params["service"]; s != "" {
-		q.Set("service", s)
-	}
-	scope := params["scope"]
-	if scope == "" {
-		scope = "repository:" + ref.Name + ":pull"
-	}
-	q.Set("scope", scope)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm+"?"+q.Encode(), nil)
-	if err != nil {
-		return err
-	}
-	if user, pass, ok := credentialsFor(ref.Host); ok {
-		req.SetBasicAuth(user, pass)
-	}
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("fetching registry token: %w", err)
-	}
-	defer resp.Body.Close()
-	var tok struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil || tok.Token == "" {
-		return fmt.Errorf("registry token response unusable (HTTP %d): %v", resp.StatusCode, err)
-	}
-	c.mu.Lock()
-	c.auth[authKey(ref)] = "Bearer " + tok.Token
-	c.mu.Unlock()
-	return nil
-}
-
-// authKey scopes a cached Authorization header to one repository, matching the
-// scope a registry token is actually minted for. Keying by host alone was
-// invisible while a host served a single repository and wrong the moment it
-// served two: the first repo's token was then presented for the second, which
-// Harbor answers with a Basic challenge rather than another Bearer one.
+// transportFor returns the authenticating transport for ref's repository. The
+// first call contacts the registry, and the token server if there is one.
 //
-// ParseRef requires an explicit host and name, so this is well defined for
-// every ref runny can parse -- there is no Docker Hub short form to normalize.
-func authKey(ref Ref) string { return ref.Host + "/" + ref.Name }
+// transportFor releases c.mu before those requests, because a caller that's
+// waiting on a mutex can't observe its own deadline. Two concurrent first
+// calls can therefore each create a transport. Both transports work, and the
+// second call to finish overwrites the first one's map entry.
+func (c *Client) transportFor(ctx context.Context, ref Ref) (http.RoundTripper, error) {
+	key := ref.Host + "/" + ref.Name
+	c.mu.Lock()
+	rt, ok := c.transports[key]
+	c.mu.Unlock()
+	if ok {
+		return rt, nil
+	}
 
-// isBasicChallenge reports whether the challenge selects HTTP Basic instead of
-// the token dance. parseChallenge only understands the Bearer form, so a Basic
-// challenge has to be recognized before it, not after — its `realm` is a human
-// label ("Registry Realm"), not a token endpoint to fetch.
-func isBasicChallenge(h string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(h)), "basic")
+	var opts []name.Option
+	if isLoopbackHost(ref.Host) {
+		// The library recognizes only some loopback addresses, so allow plain
+		// HTTP explicitly.
+		opts = append(opts, name.Insecure)
+	}
+	reg, err := name.NewRegistry(ref.Host, opts...)
+	if err != nil {
+		return nil, err
+	}
+	auth := authn.Anonymous
+	if user, pass, ok := credentialsFor(ref.Host); ok {
+		auth = authn.FromConfig(authn.AuthConfig{Username: user, Password: pass})
+	}
+	rt, err = transport.NewWithContext(obs.WithHTTPClass(ctx, obs.HTTPRegistryToken), reg, auth, c.base,
+		[]string{"repository:" + ref.Name + ":pull"})
+	if err != nil {
+		// Missing or wrong credentials cause a 401 or 403, so only those errors
+		// include the credential hint. A network error has a different cause.
+		var rejected *transport.Error
+		if errors.As(err, &rejected) && (rejected.StatusCode == http.StatusUnauthorized || rejected.StatusCode == http.StatusForbidden) {
+			return nil, fmt.Errorf("authenticating to %s: %w (%s)", ref.Host, err, credentialHint(ref.Host))
+		}
+		return nil, fmt.Errorf("authenticating to %s: %w", ref.Host, err)
+	}
+
+	c.mu.Lock()
+	c.transports[key] = rt
+	c.mu.Unlock()
+	return rt, nil
 }
 
-func parseChallenge(h string) map[string]string {
-	out := map[string]string{}
-	h = strings.TrimPrefix(strings.TrimSpace(h), "Bearer ")
-	for _, part := range strings.Split(h, ",") {
-		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if ok {
-			out[k] = strings.Trim(v, `"`)
-		}
-	}
-	return out
+// credentialHint names the credential file and key to check. Most
+// authentication failures come from a missing entry or a wrong key.
+func credentialHint(host string) string {
+	return fmt.Sprintf("if this image is private, check for an auths entry keyed exactly %q in %s", host, CredentialConfigPath())
 }
 
 func blobURL(ref Ref, digest string) string {
@@ -731,6 +637,20 @@ func scheme(host string) string {
 		return "http"
 	}
 	return "https"
+}
+
+// httpsOnlyTransport rejects plain HTTP requests to any host except loopback.
+// It's needed because the registry transport tries plain HTTP for private IP
+// addresses and .localhost names. The registry transport sends every request
+// through httpsOnlyTransport, so the check applies to the ping, the token
+// request, and every redirect.
+type httpsOnlyTransport struct{ inner http.RoundTripper }
+
+func (t httpsOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" && !isLoopbackHost(req.URL.Host) {
+		return nil, fmt.Errorf("refusing plain HTTP to %s: runny sends registry requests over HTTPS, except to loopback", req.URL.Host)
+	}
+	return t.inner.RoundTrip(req)
 }
 
 func isLoopbackHost(hostport string) bool {

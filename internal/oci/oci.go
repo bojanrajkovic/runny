@@ -47,25 +47,20 @@ const FixedPullHeadroom = 2 << 30 // 2 GiB
 
 // DiskHeadroomError is returned by a pull refused at the pre-flight disk guard:
 // the uncompressed image plus RequiredHeadroom(ImageBytes) does not fit in the
-// destination filesystem. It is the one DETERMINISTIC pull failure — it fails
-// identically for every concurrent slot until host disk state changes — so a
-// caller can errors.As it, poll for headroom against NeedBytes, and re-attempt
-// only once there is room, instead of re-running a guaranteed-doomed pull.
+// destination filesystem.
 type DiskHeadroomError struct {
 	Ref        string
-	ImageBytes int64 // uncompressed image size (what the message reports)
+	ImageBytes int64 // uncompressed image size
 	FreeBytes  int64 // free space at refusal time
 }
 
 func (e *DiskHeadroomError) Error() string {
-	return fmt.Sprintf("image %s needs %s uncompressed but only %s is free — refusing to start a pull that cannot complete",
-		e.Ref, HumanBytes(e.ImageBytes), HumanBytes(e.FreeBytes))
+	return fmt.Sprintf("image %s needs %s of free disk space (the image is %s), but only %s is free",
+		e.Ref, HumanBytes(int64(e.NeedBytes())), HumanBytes(e.ImageBytes), HumanBytes(e.FreeBytes))
 }
 
-// NeedBytes is the free-space threshold the pull requires: the uncompressed
-// image plus RequiredHeadroom(ImageBytes). A headroom poll must compare
-// available space against this, not ImageBytes alone (the guard enforces the
-// same sum).
+// NeedBytes is the free space that PullTo requires before it starts: the
+// uncompressed image plus RequiredHeadroom(ImageBytes).
 func (e *DiskHeadroomError) NeedBytes() uint64 {
 	return uint64(e.ImageBytes) + RequiredHeadroom(e.ImageBytes)
 }

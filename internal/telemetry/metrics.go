@@ -93,9 +93,9 @@ func (m *metricsConsumer) instruments(meter metric.Meter) error {
 	m.actionDuration = hist("runny.action.duration", "s",
 		"Duration of one obs.Action sub-step within an FSM step.")
 	m.pullDuration = hist("runny.image.pull.duration", "s",
-		"Wall-clock lifetime of one underlying image pull, including disk holds and re-attempts, recorded once at its terminal outcome regardless of how many slots shared it.")
+		"Wall-clock lifetime of one underlying image pull, recorded once at its terminal outcome regardless of how many slots shared it.")
 	m.pullBytes = hist("runny.image.pull.bytes", "By",
-		"Bytes transferred by one underlying image pull, cumulative across its attempts (can exceed the image size on retry).")
+		"Bytes transferred by one underlying image pull.")
 	m.tarballDuration = hist("runny.runner_tarball.download.duration", "s",
 		"Duration of one actual runner-tarball download — cache hits and slots that waited out a peer's download record nothing.")
 

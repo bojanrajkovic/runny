@@ -289,7 +289,7 @@ func TestMetricsConsumerPullAndTarballFold(t *testing.T) {
 	if dur.Unit != "s" {
 		t.Errorf("pull.duration unit = %q, want s", dur.Unit)
 	}
-	if want := "Wall-clock lifetime of one underlying image pull, including disk holds and re-attempts, recorded once at its terminal outcome regardless of how many slots shared it."; dur.Description != want {
+	if want := "Wall-clock lifetime of one underlying image pull, recorded once at its terminal outcome regardless of how many slots shared it."; dur.Description != want {
 		t.Errorf("pull.duration description = %q, want %q", dur.Description, want)
 	}
 	if p := histPoint(t, dur, okSet); p.Sum != 90 {
@@ -300,7 +300,7 @@ func TestMetricsConsumerPullAndTarballFold(t *testing.T) {
 	if bytes.Unit != "By" {
 		t.Errorf("pull.bytes unit = %q, want By", bytes.Unit)
 	}
-	if want := "Bytes transferred by one underlying image pull, cumulative across its attempts (can exceed the image size on retry)."; bytes.Description != want {
+	if want := "Bytes transferred by one underlying image pull."; bytes.Description != want {
 		t.Errorf("pull.bytes description = %q, want %q", bytes.Description, want)
 	}
 	if p := histPoint(t, bytes, okSet); p.Sum != float64(int64(5<<30)) {

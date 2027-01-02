@@ -15,7 +15,6 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/bounded",
-        "//internal/diskfree",
         "//internal/home",
         "//internal/obs",
         "//internal/oci",

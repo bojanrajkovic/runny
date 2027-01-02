@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -677,9 +678,7 @@ func (f *fakeRegistry) inflateDeclaredDiskSize(t *testing.T, total int64) {
 	f.digest = "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// The pre-flight disk guard must surface a typed *DiskHeadroomError so the
-// shared image puller can errors.As it, classify the failure as deterministic,
-// and poll for headroom against NeedBytes rather than re-running a doomed pull.
+// PullTo returns a *DiskHeadroomError when the image doesn't fit on the disk.
 func TestDiskGuardReturnsTypedError(t *testing.T) {
 	f := newFakeRegistry(t, []byte(`{"os":"darwin"}`), []byte("nvram"), bytes.Repeat([]byte("D"), 4096))
 	const exabyte = 1 << 60 // far exceeds any test host's free space
@@ -699,17 +698,18 @@ func TestDiskGuardReturnsTypedError(t *testing.T) {
 	}
 }
 
-// The puller reads the disk error after it crosses Ensure's stallErr wrapping
-// (fmt.Errorf("...: %w", err)); errors.As must still recover the typed error.
-func TestDiskHeadroomErrorSurvivesWrapping(t *testing.T) {
-	base := &DiskHeadroomError{Ref: "ghcr.io/x/y:1", ImageBytes: 100 << 30, FreeBytes: 1 << 30}
-	wrapped := fmt.Errorf("pulling ghcr.io/x/y:1: %w", base)
-	var dh *DiskHeadroomError
-	if !errors.As(wrapped, &dh) {
-		t.Fatalf("errors.As did not recover *DiskHeadroomError through %%w wrapping")
+// The message names the space the pull needs, which is more than the image's
+// size. With only the image's size, it could say that a pull needs 100 GiB and
+// that 101 GiB is free.
+func TestDiskHeadroomErrorNamesNeededSpace(t *testing.T) {
+	need := "102.0 GiB"
+	if runtime.GOOS == "windows" {
+		need = "202.0 GiB" // the VHDX conversion needs a second copy of the image
 	}
-	if dh.NeedBytes() != uint64(100<<30)+RequiredHeadroom(100<<30) {
-		t.Errorf("NeedBytes() = %d after unwrap, want %d", dh.NeedBytes(), uint64(100<<30)+RequiredHeadroom(100<<30))
+	err := &DiskHeadroomError{Ref: "ghcr.io/x/y:1", ImageBytes: 100 << 30, FreeBytes: 101 << 30}
+	want := "image ghcr.io/x/y:1 needs " + need + " of free disk space (the image is 100.0 GiB), but only 101.0 GiB is free"
+	if got := err.Error(); got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
 

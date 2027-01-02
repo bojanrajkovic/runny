@@ -157,9 +157,8 @@ func PlanImageBundlePrune(imagesDir string, keepPaths, protectRefDirNames map[st
 // to remove the parent ref dir once all its bundles are gone.
 //
 // guard, if non-nil, is called for each item; items for which it returns
-// false are skipped. The caller uses this to re-check live slot state
-// immediately before each deletion, collapsing the re-snapshot and apply
-// into a single call.
+// false are skipped. runPrune reads slot state once more before it calls
+// ApplyPrune, and its guard skips every item that a slot now uses.
 func ApplyPrune(items []PlanItem, guard func(PlanItem) bool) (int64, error) {
 	var freed int64
 	var errs []error

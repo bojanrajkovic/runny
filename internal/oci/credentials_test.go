@@ -341,3 +341,20 @@ func TestRejectedTokenRequestNamesCredentialFileAndKey(t *testing.T) {
 	_, err := NewClient().Resolve(testCtx(t), ref)
 	requireCredentialHint(t, err, ref.Host)
 }
+
+// A registry that can't be reached is a network problem, so the error doesn't
+// send the operator to the credential file.
+func TestUnreachableRegistryErrorOmitsCredentialHint(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	ref := Ref{Host: strings.TrimPrefix(srv.URL, "http://"), Name: "test/image", Tag: "latest"}
+	srv.Close()
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+
+	_, err := NewClient().Resolve(testCtx(t), ref)
+	if err == nil {
+		t.Fatal("expected a connection error")
+	}
+	if strings.Contains(err.Error(), "auths entry") {
+		t.Fatalf("a connection error should not mention credentials, got: %v", err)
+	}
+}

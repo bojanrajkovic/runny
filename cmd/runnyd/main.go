@@ -212,14 +212,13 @@ func run(parent context.Context) error {
 
 	// This install's runner-name namespace: <slug(hostname)>-<rand8>, derived
 	// and persisted (not configured) so it can't be mistyped and stays stable
-	// across restarts — localConfigChecks and the registration sweep below
-	// depend on it.
+	// across restarts. The registration sweep below depends on it.
 	prefix, err := dir.InstancePrefix()
 	if err != nil {
 		return err
 	}
 	logger.Info("runner namespace", "prefix", prefix)
-	doctor := makeDoctor(dir, configPath, cfg, distinctClients, prefix)
+	doctor := makeDoctor(dir, configPath, cfg, distinctClients)
 
 	// Startup fails only on problems that a retry can't fix. If it failed on a
 	// GitHub outage, a registry outage, or a full disk, launchd would restart the
@@ -232,7 +231,7 @@ func run(parent context.Context) error {
 			failed = append(failed, c)
 		}
 	}
-	failed = append(failed, localConfigChecks(cfg, prefix)...)
+	failed = append(failed, localConfigChecks(cfg)...)
 	if len(failed) > 0 {
 		for _, c := range failed {
 			logger.Error("startup check failed", "check", c.Name, "detail", c.Detail)
@@ -377,7 +376,7 @@ func run(parent context.Context) error {
 		stop: stop,
 		wake: make(chan struct{}, 1),
 		exitCheck: func() (bool, string) {
-			return exitConfigVerdict(configPath, prefix)
+			return exitConfigVerdict(configPath)
 		},
 	}
 	for _, s := range slots {
@@ -389,7 +388,7 @@ func run(parent context.Context) error {
 	// caller.
 	var reloadMu sync.Mutex
 	requestReload := func(ctx context.Context, source, reason string) socket.ReloadResult {
-		return runReload(ctx, &reloadMu, logger, dir, configPath, prefix, d, slots, source, reason)
+		return runReload(ctx, &reloadMu, logger, dir, configPath, d, slots, source, reason)
 	}
 	srv.ReloadFn = func(ctx context.Context, reason string) socket.ReloadResult {
 		return requestReload(ctx, "rpc", reason)
@@ -482,11 +481,11 @@ var removeAll = os.RemoveAll
 // rejecting a reload doesn't cancel that drain, and the next daemon loads the file
 // on disk. After runReload starts a drain, the drain continues even if the caller
 // disconnects.
-func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, dir home.Dir, configPath, prefix string, d *drainer, slots []*statemachine.Slot, source, reason string) socket.ReloadResult {
+func runReload(ctx context.Context, reloadMu *sync.Mutex, logger *slog.Logger, dir home.Dir, configPath string, d *drainer, slots []*statemachine.Slot, source, reason string) socket.ReloadResult {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
 	logger.Info("config reload requested", "source", source, "reason", reason)
-	sha, failed, warnings := preflightReload(ctx, dir, configPath, prefix)
+	sha, failed, warnings := preflightReload(ctx, dir, configPath)
 	for _, c := range warnings {
 		logger.Warn("reload validation warning (not blocking)", "check", c.Name, "detail", c.Detail)
 	}
@@ -761,7 +760,7 @@ func buildClients(cfg *home.Config) (map[ghKey]*github.Client, []*github.Client,
 // runs fewer checks. A reload also reports GitHub, registry, and disk problems,
 // because an operator is waiting for the answer and the old config still works.
 // Each network check has its own time limit (checkBudget).
-func preflightReload(ctx context.Context, dir home.Dir, configPath, prefix string) (sha string, failed, warnings []socket.DoctorCheck) {
+func preflightReload(ctx context.Context, dir home.Dir, configPath string) (sha string, failed, warnings []socket.DoctorCheck) {
 	// One read: the SHA describes exactly the bytes validated below, so the
 	// accepted hash provably names the file version this preflight vetted.
 	newCfg, sha, err := home.LoadConfigSHA(configPath)
@@ -777,7 +776,7 @@ func preflightReload(ctx context.Context, dir home.Dir, configPath, prefix strin
 		}
 		return sha, []socket.DoctorCheck{{Name: name, OK: false, Detail: err.Error()}}, nil
 	}
-	failed, warnings = splitPreflightChecks(makeDoctor(dir, configPath, newCfg, newClients, prefix)(ctx))
+	failed, warnings = splitPreflightChecks(makeDoctor(dir, configPath, newCfg, newClients)(ctx))
 	return sha, failed, warnings
 }
 
@@ -829,40 +828,18 @@ func checkMacOSGuestCap(cfg *home.Config) socket.DoctorCheck {
 	)}
 }
 
-// checkRunnerNamespace checks that this install's runner names fit GitHub's length
-// limit. GitHub rejects a longer name with a 422 every time, so the slot would fail
-// at MINT_JIT forever.
-//
-// If prefix is home.WorstCasePrefix, the detail includes a note, because the real
-// prefix can be shorter. A name that's close to the limit can fail this check and
-// still be valid with the real prefix.
-func checkRunnerNamespace(prefix string, cfg *home.Config) socket.DoctorCheck {
-	note := ""
-	if prefix == home.WorstCasePrefix() {
-		note = " (runnyd couldn't read a saved prefix, so this check used the longest possible one)"
-	}
-	if err := home.ValidateRunnerNames(prefix, cfg.Pools); err != nil {
-		return socket.DoctorCheck{Name: "runner-namespace", OK: false, Detail: err.Error() + note}
-	}
-	return socket.DoctorCheck{Name: "runner-namespace", OK: true, Detail: prefix + note}
-}
-
 // localConfigChecks returns the config checks that fail. It checks only what a
 // retry can't fix:
 //
 //   - the GitHub App's private key
 //   - the macOS guest cap
-//   - the length of the runner names
 //   - the syntax of the image names
 //
 // Startup, -test-config, and exitConfigVerdict all call it, so they apply the same
 // checks. It uses only local information. A GitHub outage, a registry outage, or a
 // full disk can clear up without a config change, so the affected slots report
 // those failures instead.
-//
-// The daemon passes its saved runner name prefix as prefix. -test-config passes the
-// longest possible prefix if it can't read the saved one.
-func localConfigChecks(cfg *home.Config, prefix string) []socket.DoctorCheck {
+func localConfigChecks(cfg *home.Config) []socket.DoctorCheck {
 	var failed []socket.DoctorCheck
 	if _, _, err := buildClients(cfg); err != nil {
 		name := "github-client"
@@ -874,9 +851,6 @@ func localConfigChecks(cfg *home.Config, prefix string) []socket.DoctorCheck {
 	}
 	if c := checkMacOSGuestCap(cfg); !c.OK {
 		failed = append(failed, c)
-	}
-	if err := home.ValidateRunnerNames(prefix, cfg.Pools); err != nil {
-		failed = append(failed, socket.DoctorCheck{Name: "runner-namespace", OK: false, Detail: err.Error()})
 	}
 	for _, p := range cfg.Pools {
 		if _, err := oci.ParseRef(p.Image); err != nil {
@@ -919,11 +893,7 @@ func runDoctorMode(configFlag string, resolved home.Dir) error {
 	if err != nil {
 		return err
 	}
-	prefix, ok := dir.ReadInstancePrefix()
-	if !ok {
-		prefix = home.WorstCasePrefix()
-	}
-	return runDoctor(makeDoctor(dir, configPath, cfg, clients, prefix))
+	return runDoctor(makeDoctor(dir, configPath, cfg, clients))
 }
 
 func runDoctor(doctor func(context.Context) []socket.DoctorCheck) error {
@@ -989,9 +959,7 @@ func hostChecks() []socket.DoctorCheck {
 // RPC, and a reload. Startup runs only hostChecks and localConfigChecks.
 //
 // The checks only read the home, because -doctor can run on another account's home.
-// prefix is the start of every runner name. The daemon passes the prefix that it
-// read at startup.
-func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*github.Client, prefix string) func(context.Context) []socket.DoctorCheck {
+func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*github.Client) func(context.Context) []socket.DoctorCheck {
 	return func(ctx context.Context) []socket.DoctorCheck {
 		checks := hostChecks()
 		add := func(name string, ok bool, detail string) {
@@ -1010,7 +978,7 @@ func makeDoctor(dir home.Dir, configPath string, cfg *home.Config, clients []*gi
 			add("config-drift", true, "config.yaml matches the running config")
 		}
 
-		checks = append(checks, checkRunnerNamespace(prefix, cfg), checkMacOSGuestCap(cfg))
+		checks = append(checks, checkMacOSGuestCap(cfg))
 
 		// Only macOS has the Local Network permission.
 		if runtime.GOOS == "darwin" {

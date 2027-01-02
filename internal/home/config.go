@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -499,6 +500,10 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("%s: duplicate pool name %q", at, p.Name))
 		}
 		seen[p.Name] = true
+		if over := len(p.Name) + len(strconv.Itoa(p.Count)) - maxPoolNameAndCount; over > 0 {
+			errs = append(errs, fmt.Errorf("%s: name %q is too long by %d: the name and the digits of count (%d) must fit in %d characters; shorten the pool name",
+				at, p.Name, over, p.Count, maxPoolNameAndCount))
+		}
 		if p.OS != OSDarwin && p.OS != OSLinux && p.OS != OSWindows {
 			errs = append(errs, fmt.Errorf("%s: os must be %s, %s, or %s, got %q", at, OSDarwin, OSLinux, OSWindows, p.OS))
 		}

@@ -23,12 +23,9 @@ func writeTestConfigFile(t *testing.T, body []byte) string {
 // overcommitted case trips the resource warning.
 var bigHost = home.HostResources{LogicalCores: 64, PhysicalRAMGB: 256}
 
-// verdictFor validates body against the conservative worst-case prefix (the
-// stateless gate's fallback) — deterministic regardless of the test host's
-// hostname or persisted instance-id.
 func verdictFor(t *testing.T, body []byte, host home.HostResources) home.Verdict {
 	t.Helper()
-	return testConfigVerdict(writeTestConfigFile(t, body), home.WorstCasePrefix(), host)
+	return testConfigVerdict(writeTestConfigFile(t, body), host)
 }
 
 func errorsContain(errs []string, sub string) bool {
@@ -42,9 +39,8 @@ func errorsContain(errs []string, sub string) bool {
 
 func TestTestConfigVerdictOK(t *testing.T) {
 	// A valid config with a real, parseable private key returns ok — the gate runs
-	// the local startup-blocking checks (key parse, guest-cap, namespace,
-	// image-ref) but no network, so a well-formed config with a readable key is
-	// clean.
+	// the local startup-blocking checks (key parse, guest-cap, image-ref) but no
+	// network, so a well-formed config with a readable key is clean.
 	v := verdictFor(t, validConfigYAML(t, 1, "ok"), bigHost)
 	if v.Status != "ok" {
 		t.Fatalf("status = %q, want ok; errors=%v warnings=%v", v.Status, v.Errors, v.Warnings)
@@ -135,18 +131,6 @@ func TestTestConfigVerdictErrorOverGuestCap(t *testing.T) {
 	}
 }
 
-func TestTestConfigVerdictErrorRunnerNamespace(t *testing.T) {
-	// A 60-char pool name overflows GitHub's 64-char runner-name cap regardless of
-	// the prefix. Linux avoids the guest-cap interfering.
-	v := verdictFor(t, longPoolConfig(t, strings.Repeat("a", 60)), bigHost)
-	if v.Status != "error" {
-		t.Fatalf("status = %q, want error; %+v", v.Status, v)
-	}
-	if !errorsContain(v.Errors, "runner-namespace") {
-		t.Errorf("errors should name runner-namespace: %v", v.Errors)
-	}
-}
-
 func TestTestConfigVerdictErrorBadImageRef(t *testing.T) {
 	// An image that passes validate()'s non-empty check but fails oci.ParseRef
 	// (no registry host) → error: startup runs the same parse and refuses to boot.
@@ -167,22 +151,6 @@ func TestTestConfigVerdictErrorBadImageRef(t *testing.T) {
 	}
 	if !errorsContain(v.Errors, "image-ref") {
 		t.Errorf("errors should name the image-ref problem: %v", v.Errors)
-	}
-}
-
-func TestTestConfigVerdictUsesConservativePrefix(t *testing.T) {
-	// The gate must never UNDER-estimate the prefix into a false OK: a host renamed
-	// since first run keeps its longer persisted prefix. A pool name that fits under
-	// a short prefix but overflows under the worst-case prefix must be REFUSED.
-	body := longPoolConfig(t, strings.Repeat("p", 30))
-	path := writeTestConfigFile(t, body)
-	// Short prefix: 12 + 1 + 30 + 1 + 1 + 1 + 8 = 54 ≤ 64 → ok.
-	if v := testConfigVerdict(path, "mac-00000000", bigHost); v.Status != "ok" {
-		t.Fatalf("short prefix: want ok, got %+v", v)
-	}
-	// Worst-case prefix: 33 + 1 + 30 + ... = 75 > 64 → error (conservative).
-	if v := testConfigVerdict(path, home.WorstCasePrefix(), bigHost); v.Status != "error" {
-		t.Fatalf("worst-case prefix: want error (gate must not under-estimate), got %+v", v)
 	}
 }
 
@@ -208,22 +176,4 @@ func TestTestConfigVerdictJSONIsStableContract(t *testing.T) {
 	if strings.Contains(string(okJSON), "null") {
 		t.Errorf("ok verdict must not contain null: %s", okJSON)
 	}
-}
-
-// longPoolConfig is a single-linux-pool config with the given pool name, for
-// exercising the runner-name length cap. It carries a real private key so the
-// namespace failure is isolated from the github-client (key-parse) check.
-func longPoolConfig(t *testing.T, name string) []byte {
-	t.Helper()
-	return []byte(`pools:
-  - name: ` + name + `
-    os: linux
-    image: ghcr.io/example/img:latest
-    count: 1
-    target:
-      org: example
-    github:
-      app_id: 1
-      private_key_path: ` + testRSAKeyPath(t) + `
-`)
 }

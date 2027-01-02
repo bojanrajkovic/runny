@@ -55,7 +55,7 @@ pools:
       private_key_path: /Users/you/.runny/runner-app.pem
 ```
 
-A pool is a group of identical runners. Set `private_key_path` to the full path of the `.pem` file. For a desktop installation, move the file to its permanent place first, because the daemon reads it from there.
+A pool is a group of identical runners. The pool's `name` and the digits of its `count` must fit in 20 characters combined, because GitHub limits the length of runner names. Set `private_key_path` to the full path of the `.pem` file. For a desktop installation, move the file to its permanent place first, because the daemon reads it from there.
 
 These are the other settings that you're most likely to change:
 

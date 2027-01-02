@@ -228,8 +228,8 @@ func TestGetUnauthorizedNamesCredentialFileAndKey(t *testing.T) {
 	requireCredentialHint(t, err, ref.Host)
 }
 
-// redirectingRegistry answers its ping with a Basic challenge and redirects
-// every other request to target.
+// redirectingRegistry starts a registry that responds to GET /v2/ with a Basic
+// challenge and redirects every other request to target.
 func redirectingRegistry(t *testing.T, target string) Ref {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -252,10 +252,10 @@ func TestClientRefusesPlaintextRedirect(t *testing.T) {
 
 	_, err := NewClient().Resolve(testCtx(t), ref)
 	if err == nil {
-		t.Fatal("expected the plaintext redirect to be refused")
+		t.Fatal("expected an error for the plain HTTP redirect")
 	}
-	if !strings.Contains(err.Error(), "refusing plaintext HTTP to registry.example.com") {
-		t.Fatalf("error should name the plaintext host, got: %v", err)
+	if !strings.Contains(err.Error(), "refusing plain HTTP to registry.example.com") {
+		t.Fatalf("error should include the host that the redirect points to, got: %v", err)
 	}
 }
 
@@ -280,8 +280,9 @@ func TestClientAllowsCrossHostHTTPSRedirect(t *testing.T) {
 	}
 }
 
-// bearerRegistry serves one empty manifest behind a Bearer challenge. The
-// token handler answers its token requests.
+// bearerRegistry starts a registry that requires a Bearer token and returns an
+// empty manifest. The token function handles requests to the registry's token
+// endpoint.
 func bearerRegistry(t *testing.T, token http.HandlerFunc) Ref {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -306,8 +307,8 @@ func TestTokenRequestCredentials(t *testing.T) {
 		configured bool
 		want       string
 	}{
-		{"configured credentials reach the token endpoint", true, "Basic " + auth},
-		{"no config sends no Authorization header", false, ""},
+		{"sends configured credentials to the token endpoint", true, "Basic " + auth},
+		{"omits the Authorization header without configured credentials", false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			gotAuth := "no token request"

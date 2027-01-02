@@ -795,8 +795,9 @@ func scopedCtx(t *testing.T) (bounded.Context, func() []obs.Event) {
 	}
 }
 
-// A scoped Resolve emits an event for each round trip, with its own class: the
-// ping answered 401, the token fetch, and the manifest GET.
+// A scoped Resolve emits one event for each round trip, and the event includes
+// the round trip's HTTPClass. The round trips are the ping, which returns 401,
+// then the token fetch, then the manifest GET.
 func TestResolveEmitsClassedHTTPEvents(t *testing.T) {
 	f := newFakeRegistry(t, []byte(`{"os":"darwin"}`), []byte{1}, bytes.Repeat([]byte{7}, 4096))
 	srv, ref := f.start()
@@ -811,7 +812,8 @@ func TestResolveEmitsClassedHTTPEvents(t *testing.T) {
 	var got []string
 	for _, e := range captured() {
 		// The library tries HTTPS before plain HTTP on a loopback registry.
-		// That attempt fails with status 0, and can finish at any point.
+		// The HTTPS attempt fails with status 0 and can finish at any point, so
+		// its event has no fixed position. Skip it.
 		if e.Kind == obs.KindHTTP && e.HTTP.Status != 0 {
 			got = append(got, fmt.Sprintf("%s:%d", e.HTTP.Class, e.HTTP.Status))
 		}

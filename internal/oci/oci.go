@@ -136,10 +136,10 @@ func (d descriptor) uncompressedSize() (int64, error) {
 }
 
 // Client pulls tart-format images. The go-containerregistry transport
-// authenticates its requests, with a token or with Basic authentication,
-// whichever the registry asks for. Credentials come from a static entry in
-// the Docker config file (credentials.go). Without an entry, the client pulls
-// anonymously.
+// authenticates the client's requests with a token or with Basic
+// authentication, depending on the registry's challenge. Credentials come from
+// a static entry in the Docker config file (credentials.go). Without an entry,
+// the client pulls anonymously.
 //
 // A client reads a repository's credentials once, on its first request. Create
 // a client for each operation, so that an edit to the file applies to the next
@@ -154,13 +154,14 @@ type Client struct {
 	// progress aggregator and a bounded.Stall, both safe under concurrency.
 	Progress func(bytes int64)
 
-	// base carries every request, including the ones that authenticate.
+	// base sends every request, including the /v2/ ping and the token request.
 	base http.RoundTripper
 
 	mu sync.Mutex
 	// transports holds one authenticating transport for each host/repository.
-	// A registry token covers one repository, and Harbor answers a token for
-	// the wrong repository with a misleading Basic challenge.
+	// A registry token is valid for only one repository. If a client sends
+	// Harbor a token for a different repository, Harbor responds with a
+	// misleading Basic challenge.
 	transports map[string]http.RoundTripper
 }
 
@@ -572,9 +573,10 @@ func (c *Client) get(ctx context.Context, class obs.HTTPClass, ref Ref, u, accep
 // transportFor returns the authenticating transport for ref's repository. The
 // first call contacts the registry, and the token server if there is one.
 //
-// It doesn't hold c.mu during those requests, because a caller waiting on a
-// mutex can't observe its own deadline. Two concurrent first calls can each
-// create a transport. Both work, and the map keeps the last one.
+// transportFor releases c.mu before those requests, because a caller that's
+// waiting on a mutex can't observe its own deadline. Two concurrent first
+// calls can therefore each create a transport. Both transports work, and the
+// second call to finish overwrites the first one's map entry.
 func (c *Client) transportFor(ctx context.Context, ref Ref) (http.RoundTripper, error) {
 	key := ref.Host + "/" + ref.Name
 	c.mu.Lock()
@@ -586,7 +588,8 @@ func (c *Client) transportFor(ctx context.Context, ref Ref) (http.RoundTripper, 
 
 	var opts []name.Option
 	if isLoopbackHost(ref.Host) {
-		// The library recognizes only some loopback addresses by itself.
+		// The library recognizes only some loopback addresses, so allow plain
+		// HTTP explicitly.
 		opts = append(opts, name.Insecure)
 	}
 	reg, err := name.NewRegistry(ref.Host, opts...)
@@ -630,15 +633,16 @@ func scheme(host string) string {
 	return "https"
 }
 
-// httpsOnlyTransport refuses a plain HTTP request to any host except loopback.
-// It sits below the registry transport, so it covers the ping, the token
-// request, and every redirect. The registry transport needs it: it tries plain
-// HTTP for private IP addresses and .localhost names.
+// httpsOnlyTransport rejects plain HTTP requests to any host except loopback.
+// It's needed because the registry transport tries plain HTTP for private IP
+// addresses and .localhost names. The registry transport sends every request
+// through httpsOnlyTransport, so the check applies to the ping, the token
+// request, and every redirect.
 type httpsOnlyTransport struct{ inner http.RoundTripper }
 
 func (t httpsOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" && !isLoopbackHost(req.URL.Host) {
-		return nil, fmt.Errorf("refusing plaintext HTTP to %s: runny sends registry requests over HTTPS, except to loopback", req.URL.Host)
+		return nil, fmt.Errorf("refusing plain HTTP to %s: runny sends registry requests over HTTPS, except to loopback", req.URL.Host)
 	}
 	return t.inner.RoundTrip(req)
 }

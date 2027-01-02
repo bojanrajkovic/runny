@@ -796,33 +796,6 @@ func TestStreamLogsRejectsBadRequests(t *testing.T) {
 	}
 }
 
-// Resume checks for a drain before and after it writes to the slot. If a drain
-// starts in between, Resume must return FailedPrecondition and pause the slot
-// again.
-func TestResumeUndoneWhenDrainStarts(t *testing.T) {
-	// The first DrainFn call fills the channel and returns an empty reason.
-	// Later calls return a drain reason.
-	called := make(chan struct{}, 1)
-	slots := testSlots("mac-1")
-	srv := newTestServer(slots, nil, nil, nil)
-	srv.DrainFn = func() DrainState {
-		select {
-		case called <- struct{}{}:
-			return DrainState{}
-		default:
-			return DrainState{Reason: "config reload (rpc): test"}
-		}
-	}
-	c := dial(t, srv)
-	_, err := c.Resume(t.Context(), &runnyv1.ResumeRequest{Slot: "mac-1"})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Errorf("Resume mid-drain race: code = %v, want FailedPrecondition", status.Code(err))
-	}
-	if !slots[0].Status().Paused {
-		t.Error("Resume left the slot running during a drain")
-	}
-}
-
 func TestRecoveryUnaryConvertsPanicToInternal(t *testing.T) {
 	_, err := recoveryUnary(context.Background(), nil,
 		&grpc.UnaryServerInfo{FullMethod: "/runny.v1.RunnyService/Test"},

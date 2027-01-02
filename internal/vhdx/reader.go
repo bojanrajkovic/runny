@@ -4,8 +4,8 @@
 // [MS-VHDX] writer: the native API produces spec-perfect structure by
 // construction, eliminating an entire class of binary-format bugs a
 // from-scratch writer would risk. This file is pure Go and builds on every
-// host. Its Read function checks whether a pulled disk is already a VHDX, and
-// follows [MS-VHDX] Protocol Revision 8.0 (2024-04-23).
+// host. Its Read function checks whether a pulled disk is already a VHDX. The
+// parsing follows [MS-VHDX] Protocol Revision 8.0 (2024-04-23).
 package vhdx
 
 import (
@@ -91,8 +91,8 @@ func readRegionTable(r io.ReaderAt, offset int64) (rt []byte, ok bool, err error
 // [MS-VHDX] §2.2.1.
 var ErrNotAVHDX = errors.New("vhdx: not a VHDX file (bad file identifier signature)")
 
-// Info locates the metadata region of a VHDX. Every VHDX has one, whether it is
-// fixed, dynamic, or differencing (§2.1).
+// Info is the offset and length of a VHDX's metadata region. Fixed, dynamic, and
+// differencing disks all have a metadata region (§2.1).
 type Info struct {
 	MetadataRegionOffset uint64
 	MetadataRegionLength uint32

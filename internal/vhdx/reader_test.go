@@ -159,8 +159,6 @@ func TestRead_NotAVHDX(t *testing.T) {
 	}
 }
 
-// TestRead_TooShortForSignature: Read returns ErrNotAVHDX for a file too short
-// to hold the 8-byte signature.
 func TestRead_TooShortForSignature(t *testing.T) {
 	_, err := Read(bytes.NewReader(make([]byte, 3)))
 	if !errors.Is(err, ErrNotAVHDX) {

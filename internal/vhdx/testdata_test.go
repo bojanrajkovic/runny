@@ -10,9 +10,9 @@ import (
 )
 
 // readFixture decompresses testdata/<name>.gz. A minimal VHDX is almost
-// entirely zero bytes, so it compresses to a few KB and can be committed as an
-// ordinary git blob. That keeps it out of git-lfs, whose bandwidth on a public
-// repo bills the repo owner for every clone.
+// entirely zero bytes, so it compresses to a few KB, small enough to commit as
+// an ordinary git blob. With git-lfs, GitHub would charge the repo owner for the
+// bandwidth of every clone.
 func readFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", name+".gz"))

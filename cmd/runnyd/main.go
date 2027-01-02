@@ -628,7 +628,8 @@ func runPrune(ctx context.Context, apply bool, slots []*statemachine.Slot, dir h
 	if apply {
 		// Re-snapshot live slot state immediately before deleting to
 		// protect artifacts adopted by slots that left BACKOFF during the
-		// potentially-slow plan phase (registry resolves + dir walks).
+		// plan phase, which can be slow because it queries the registry and
+		// walks directories.
 		liveKeep, liveTarball := liveKeepSets(slots, dir)
 		plan.ReclaimedBytes, plan.ApplyErr = images.ApplyPrune(combined, func(it images.PlanItem) bool {
 			switch it.Kind {

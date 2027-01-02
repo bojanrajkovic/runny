@@ -81,8 +81,9 @@ type PruneItem struct {
 	Label  string
 }
 
-// PruneSkip records a configured image ref that the planner left intact because
-// it could not parse the ref or resolve its digest. Reason holds the error.
+// PruneSkip records a configured image ref whose bundles the planner kept
+// because it couldn't parse the ref or resolve its digest. Reason is the error
+// message.
 type PruneSkip struct {
 	Ref    string
 	Reason string

@@ -75,8 +75,8 @@ import (
 func ListIDs(homeDir string) ([]string, error) {
 	cpath := C.CString(homeDir)
 	defer C.free(unsafe.Pointer(cpath))
-	// macOS limits an access list to ACL_MAX_ENTRIES entries, so buf holds them
-	// all.
+	// macOS limits an access list to ACL_MAX_ENTRIES entries, so buf has room for
+	// every entry.
 	var buf [C.ACL_MAX_ENTRIES]C.uint32_t
 	n := int(C.read_acl_allow_uids(cpath, &buf[0], C.int(len(buf))))
 	if n < 0 {

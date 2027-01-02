@@ -569,7 +569,7 @@ func (s *Server) Pause(ctx context.Context, req *runnyv1.PauseRequest) (*runnyv1
 func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runnyv1.ResumeResponse, error) {
 	// During a drain, the drainer would pause the slot again, so reject the
 	// resume and return the reason. If a drain starts after this check, the
-	// resume succeeds and the drainer then pauses the slot.
+	// resume succeeds, and the drainer then pauses the slot.
 	if d := s.drainState().Reason; d != "" {
 		return nil, status.Errorf(codes.FailedPrecondition, "daemon is draining: %s; resume after the respawn", d)
 	}
@@ -578,7 +578,7 @@ func (s *Server) Resume(ctx context.Context, req *runnyv1.ResumeRequest) (*runny
 		return nil, err
 	}
 	slot.SetPaused(false)
-	// Log after SetPaused, so the log leaves out rejected resumes.
+	// Log after SetPaused, so the log includes only resumes that succeeded.
 	logOperatorCommand(ctx, "resume", slot.Name())
 	return &runnyv1.ResumeResponse{}, nil
 }

@@ -81,10 +81,8 @@ type PruneItem struct {
 	Label  string
 }
 
-// PruneSkip records something the planner left intact and why: either a
-// configured image ref whose registry digest could not be resolved (Ref
-// set), or an image bundle left in place because a live guest disk's
-// differencing parent still references it (Ref empty, Reason only).
+// PruneSkip records a configured image ref that the planner left intact because
+// it could not parse the ref or resolve its digest. Reason holds the error.
 type PruneSkip struct {
 	Ref    string
 	Reason string

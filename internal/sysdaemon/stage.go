@@ -71,9 +71,10 @@ func PlanStage(rawConfig []byte, cfg *home.Config, homeDir, operatorHome string)
 	}
 
 	// One path can contain another: "app.pem" is inside "app.pem.d/key.pem" and
-	// "keys/my-app.pem". The Replacer tries the longest path first at each
-	// position and never rereads text that it replaced. A path that stays
-	// unchanged is in the list too, so that a shorter path can't match inside it.
+	// "keys/my-app.pem". The Replacer tries the paths in argument order at each
+	// position, so the sort puts the longest path first. The Replacer reads the
+	// config once and doesn't search the text that it writes. pairs also maps
+	// each unchanged path to itself, so that a shorter path can't match inside it.
 	raws := make([]string, 0, len(dstByRaw))
 	for raw := range dstByRaw {
 		raws = append(raws, raw)

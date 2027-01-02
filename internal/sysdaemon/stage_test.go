@@ -168,7 +168,7 @@ func TestPlanStageRewritesEachPathOnce(t *testing.T) {
 	inHome := filepath.Join(homeDir, "my-app.pem")
 	for _, tc := range []struct {
 		name   string
-		second string // "app.pem", the first pool's path, is the end of this path's file name
+		second string // the second pool's path; its file name ends with the first pool's path, "app.pem"
 	}{
 		{"the second key is outside homeDir", "keys/my-app.pem"},
 		{"the second key is already in homeDir", inHome},

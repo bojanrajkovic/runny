@@ -5,7 +5,7 @@
 // construction, eliminating an entire class of binary-format bugs a
 // from-scratch writer would risk. This file is pure Go and builds on every
 // host. Its Read function checks whether a pulled disk is already a VHDX. The
-// parsing follows [MS-VHDX] Protocol Revision 8.0 (2024-04-23).
+// parser follows [MS-VHDX] Protocol Revision 8.0 (2024-04-23).
 package vhdx
 
 import (

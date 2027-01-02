@@ -626,10 +626,10 @@ func runPrune(ctx context.Context, apply bool, slots []*statemachine.Slot, dir h
 		plan.Errors = append(plan.Errors, "image-bundle scan: "+bundleErr.Error())
 	}
 	if apply {
-		// Re-snapshot live slot state immediately before deleting to
-		// protect artifacts adopted by slots that left BACKOFF during the
-		// plan phase, which can be slow because it queries the registry and
-		// walks directories.
+		// Read slot state again immediately before deleting. A slot that left
+		// BACKOFF during the plan phase may now use an artifact that the plan
+		// would delete. The plan phase can be slow because it queries the
+		// registry and walks directories.
 		liveKeep, liveTarball := liveKeepSets(slots, dir)
 		plan.ReclaimedBytes, plan.ApplyErr = images.ApplyPrune(combined, func(it images.PlanItem) bool {
 			switch it.Kind {

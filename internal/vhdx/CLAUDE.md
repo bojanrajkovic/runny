@@ -6,7 +6,7 @@ Comments in `vhdx.go` explain the undocumented Windows behavior it depends on. T
 
 ## Regenerating the test file
 
-`testdata/` contains a disk that Windows created, compressed because it's almost entirely zeros. To regenerate it, you need an elevated prompt on a Windows host with Hyper-V.
+`testdata/` contains a gzipped disk that Windows created. We compress the disk because it's almost entirely zeros. To regenerate it, you need an elevated prompt on a Windows host with Hyper-V.
 
 1. Create `fixed-min.vhdx`. In `vhdx.go`, temporarily set `blockSize` to 1 MiB, the smallest size the format allows. Then write a temporary test that calls `Convert` on a 3 MiB file of zeros. Windows rejects anything smaller.
 2. Compress the file. `-n` leaves out the file name and timestamp, so compressing the same disk again produces an identical file.

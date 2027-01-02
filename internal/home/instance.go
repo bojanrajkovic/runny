@@ -16,23 +16,25 @@ func (d Dir) InstanceIDPath() string { return filepath.Join(string(d), "instance
 var slugNonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
 
 // A runner name is <hostname slug>-<random tail>-<pool>-<number>-<cycle ID>, where
-// the number is between 1 and the pool's count. GitHub rejects a name longer than
-// maxRunnerName every time, so a slot with a longer name could never start a runner.
+// the number is between 1 and the pool's count. GitHub always rejects names longer
+// than maxRunnerName, so a slot with a longer name can never start a runner.
 const (
 	maxRunnerName   = 64
 	maxHostnameSlug = 24
 	instanceTailLen = 8 // 4 random bytes in hex
 	cycleIDLen      = 8 // 4 random bytes in hex, from cycle.NewID
 
-	// maxPoolNameAndCount is the room left for a pool's name and the digits of its
-	// count, after the longest possible prefix, the cycle ID, and the 3 dashes that
-	// separate the prefix, the pool, the number, and the cycle ID.
+	// maxPoolNameAndCount is the maximum combined length of a pool's name and the
+	// digits of its count. The parentheses hold the longest possible prefix, which is
+	// the hostname slug, a dash, and the random tail. The 3 is for the dashes between
+	// the prefix, the pool, the number, and the cycle ID.
 	maxPoolNameAndCount = maxRunnerName - (maxHostnameSlug + 1 + instanceTailLen) - 3 - cycleIDLen
 )
 
-// ReadInstancePrefix returns the saved runner-name prefix, or ("", false) if it
-// can't read one. Unlike InstancePrefix, it never creates instance-id. Startup calls
-// it to find leftover guests before it creates the prefix.
+// ReadInstancePrefix returns the saved runner-name prefix, or ("", false) if
+// instance-id is missing, empty, or unreadable. Unlike InstancePrefix, it never
+// creates instance-id. Startup needs the saved prefix to find leftover guests before
+// it calls InstancePrefix.
 func (d Dir) ReadInstancePrefix() (string, bool) {
 	b, err := os.ReadFile(d.InstanceIDPath())
 	if err != nil {

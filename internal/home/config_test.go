@@ -278,10 +278,10 @@ func TestLoadConfigPoolNameLength(t *testing.T) {
 		count   int
 		wantErr string // empty when the config is valid
 	}{
-		{"19 characters and count 9 use all 20", 19, 9, ""},
-		{"19 characters and count 10 are one over", 19, 10, "too long by 1"},
-		{"20 characters and count 1 are one over", 20, 1, "too long by 1"},
-		{"18 characters and count 10 use all 20", 18, 10, ""},
+		{"a 19-character name with count 9 is at the limit", 19, 9, ""},
+		{"a 19-character name with count 10 is one character over the limit", 19, 10, "too long by 1"},
+		{"a 20-character name with count 1 is one character over the limit", 20, 1, "too long by 1"},
+		{"an 18-character name with count 10 is at the limit", 18, 10, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

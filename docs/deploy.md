@@ -26,7 +26,7 @@ Put this line at the top of the file, so that editors with YAML Language Server 
 
 The schema doesn't cover every rule, such as the macOS limit of two macOS guests at a time. The daemon checks the rest when it loads the file.
 
-Use an absolute path for `private_key_path`, because the daemon doesn't expand `~` or `$HOME`. Only `runnyctl install-daemon --config` accepts a `~/` or relative path, because it copies the key into the runny folder and updates the path.
+Use an absolute path for `private_key_path`, because the daemon doesn't expand `~` or `$HOME`. Only `runnyctl install-daemon --config` accepts a `~/` or relative path, because it copies the key into the runny folder and updates the path. The install fails if two pools use different key files with the same file name.
 
 ### Time limits and retention
 

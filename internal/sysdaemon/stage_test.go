@@ -82,31 +82,31 @@ func TestPlanStageDedupesSameSourceAcrossPools(t *testing.T) {
 	}
 }
 
-func TestPlanStageHashesDistinctSourcesOnBasenameCollision(t *testing.T) {
+func TestPlanStageRejectsDifferentKeysWithTheSameFileName(t *testing.T) {
 	homeDir, opHome := stageFixture(t)
-	one := filepath.Join(opHome, "one", "app.pem")
-	two := filepath.Join(opHome, "two", "app.pem")
-
-	raw := []byte("a: " + one + "\nb: " + two + "\n")
-	cfg := &home.Config{Pools: []home.PoolConfig{
-		poolWithKey("mac1", one),
-		poolWithKey("mac2", two),
-	}}
-	plan, err := PlanStage(raw, cfg, homeDir, opHome)
-	if err != nil {
-		t.Fatalf("PlanStage: %v", err)
-	}
-	if len(plan.Keys) != 2 {
-		t.Fatalf("expected two distinct KeyCopy entries, got %+v", plan.Keys)
-	}
-	if plan.Keys[0].Dst == plan.Keys[1].Dst {
-		t.Errorf("colliding basenames must get distinct destinations, both got %q", plan.Keys[0].Dst)
-	}
-	plain := filepath.Join(homeDir, "app.pem")
-	for _, k := range plan.Keys {
-		if k.Dst == plain {
-			t.Errorf("a colliding source must not keep the plain basename: %+v", k)
-		}
+	for _, tc := range []struct {
+		name          string
+		first, second string
+	}{
+		{"neither key is in the home folder", filepath.Join(opHome, "one", "app.pem"), filepath.Join(opHome, "two", "app.pem")},
+		{"one key is already in the home folder", filepath.Join(homeDir, "app.pem"), filepath.Join(opHome, "app.pem")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte("a: " + tc.first + "\nb: " + tc.second + "\n")
+			cfg := &home.Config{Pools: []home.PoolConfig{
+				poolWithKey("mac1", tc.first),
+				poolWithKey("mac2", tc.second),
+			}}
+			plan, err := PlanStage(raw, cfg, homeDir, opHome)
+			if err == nil {
+				t.Fatalf("PlanStage accepted two different keys named app.pem: %+v", plan.Keys)
+			}
+			for _, want := range []string{"pools mac1 and mac2", "named app.pem"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q doesn't contain %q", err, want)
+				}
+			}
+		})
 	}
 }
 
@@ -128,41 +128,15 @@ func TestPlanStageAlreadyInHomeIsNoOp(t *testing.T) {
 	}
 }
 
-// A to-be-copied source must never be assigned the plain basename of a
-// DIFFERENT, already-in-home key — that would have stage() overwrite the
-// already-home file's contents with the new one's, silently swapping which
-// App key a pool that authored the already-home path actually gets.
-func TestPlanStageDoesNotCollideWithAlreadyHomeBasename(t *testing.T) {
-	homeDir, opHome := stageFixture(t)
-	inHome := filepath.Join(homeDir, "runner-app.pem")
-	other := filepath.Join(opHome, "other", "runner-app.pem")
-
-	raw := []byte("a: " + inHome + "\nb: " + other + "\n")
-	cfg := &home.Config{Pools: []home.PoolConfig{
-		poolWithKey("mac1", inHome),
-		poolWithKey("mac2", other),
-	}}
-	plan, err := PlanStage(raw, cfg, homeDir, opHome)
-	if err != nil {
-		t.Fatalf("PlanStage: %v", err)
-	}
-	if len(plan.Keys) != 1 {
-		t.Fatalf("expected exactly one KeyCopy (the already-home source needs none), got %+v", plan.Keys)
-	}
-	if plan.Keys[0].Dst == inHome {
-		t.Fatalf("the distinct source must not be staged onto the already-home file's path: %+v", plan.Keys[0])
-	}
-}
-
 // A per-pool authored path that is a literal substring of another pool's
 // authored path must not corrupt the other pool's rewritten path — a naive
 // per-pool bytes.ReplaceAll pass, run in config order, does exactly that.
 func TestPlanStageSubstringPathsDoNotCorruptEachOther(t *testing.T) {
 	homeDir, opHome := stageFixture(t)
-	raw := []byte("a: app.pem\nb: keys/app.pem\n")
+	raw := []byte("a: app.pem\nb: keys/app.pem.d/key.pem\n")
 	cfg := &home.Config{Pools: []home.PoolConfig{
 		poolWithKey("mac1", "app.pem"),
-		poolWithKey("mac2", "keys/app.pem"),
+		poolWithKey("mac2", "keys/app.pem.d/key.pem"),
 	}}
 	plan, err := PlanStage(raw, cfg, homeDir, opHome)
 	if err != nil {

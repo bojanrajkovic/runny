@@ -152,12 +152,6 @@ type InjectedKey struct {
 	OperatorSID string `json:"operator_sid,omitempty"`
 }
 
-// OperatorAccessFile is the write-ahead audit sidecar's name in a cycle dir:
-// it carries the InjectedKeys before cycle.json lands, so a
-// daemon crash mid-attempt does not erase the evidence that an operator
-// credential was about to enter (or did enter) a guest.
-const OperatorAccessFile = "operator-access.json"
-
 // NewID mints a short cycle id (8 hex chars), unique enough per slot.
 func NewID() string {
 	var b [4]byte
@@ -213,11 +207,10 @@ func (s Store) Write(r *Record) error {
 	return nil
 }
 
-// WriteArtifact atomically writes one named artifact into the record's cycle
-// dir (tmp-rename, like Write) and ensures it is listed in r.Artifacts. Used
-// WRITE-AHEAD for operator-access.json: cycle.json lands only at
-// finishCycle, and a daemon crash must not erase even the INTENT that an
-// operator credential was about to enter a guest.
+// WriteArtifact writes one named file into the record's cycle dir and lists it
+// in r.Artifacts. Like Write, it replaces the file atomically. Teardown uses it
+// to save the runner's diagnostics and the debug session log before it destroys
+// the guest.
 func (s Store) WriteArtifact(r *Record, name string, data []byte) error {
 	dir, err := s.Dir(r)
 	if err != nil {
@@ -232,15 +225,12 @@ func (s Store) WriteArtifact(r *Record, name string, data []byte) error {
 	return nil
 }
 
-// Recent returns up to n most-recent records for the slot, newest first. A
-// cycle dir that holds an operator-access.json but no cycle.json (a daemon
-// crash mid-attempt or mid-hold) is surfaced as a synthesized stub
-// record so the orphaned credential evidence appears in `runnyctl why`
-// instead of only sitting on disk until retention deletes it unseen.
-// liveCycleID is the slot's currently-running cycle (empty if none): its
-// cycle.json is not written until the cycle ends, so without this it would be
-// synthesized as a phantom orphan-failure on every healthy in-progress cycle.
-func (s Store) Recent(n int, liveCycleID string) ([]*Record, error) {
+// Recent reads the slot's n newest cycle dirs, or all of them if n is 0, and
+// returns their records, newest first. It skips a dir that has no readable
+// cycle.json, so it can return fewer than n records. The daemon writes
+// cycle.json when a cycle ends, so a running cycle has none, and neither does a
+// cycle that a daemon crash cut short.
+func (s Store) Recent(n int) ([]*Record, error) {
 	names, err := s.dirNamesNewestFirst()
 	if err != nil {
 		return nil, err
@@ -259,13 +249,7 @@ func (s Store) Recent(n int, liveCycleID string) ([]*Record, error) {
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "cycle.json"))
 		if err != nil {
-			// A live cycle has no cycle.json yet (it lands at finishCycle) but
-			// may already carry a write-ahead sidecar; that is an in-progress
-			// cycle, not a crash-orphan, so never synthesize a failure for it.
-			if stub := s.synthesizeOrphan(dir); stub != nil && stub.CycleID != liveCycleID {
-				recs = append(recs, stub)
-			}
-			continue // half-written or foreign dir; skip rather than fail Why
+			continue // skip the dir, so that one bad dir doesn't fail Why
 		}
 		var r Record
 		if err := json.Unmarshal(raw, &r); err != nil {
@@ -275,40 +259,6 @@ func (s Store) Recent(n int, liveCycleID string) ([]*Record, error) {
 		recs = append(recs, &r)
 	}
 	return recs, nil
-}
-
-// synthesizeOrphan builds a stub Record from a cycle dir that has an
-// operator-access.json but no readable cycle.json. It returns nil
-// when the sidecar is absent or unparseable: only credential evidence is worth
-// surfacing this way, and a corrupt sidecar is not actionable.
-func (s Store) synthesizeOrphan(dir string) *Record {
-	raw, err := os.ReadFile(filepath.Join(dir, OperatorAccessFile))
-	if err != nil {
-		return nil
-	}
-	var keys []InjectedKey
-	if err := json.Unmarshal(raw, &keys); err != nil || len(keys) == 0 {
-		return nil
-	}
-	// The dir name is <RFC3339-started>-<cycleID>; recover both for the stub.
-	base := filepath.Base(dir)
-	cycleID := base
-	if i := strings.LastIndexByte(base, '-'); i >= 0 {
-		cycleID = base[i+1:]
-	}
-	started := keys[0].Injected
-	return &Record{
-		CycleID:      cycleID,
-		Slot:         filepath.Base(s.SlotDir),
-		Started:      started,
-		Finished:     started,
-		Result:       ResultFailure,
-		Ending:       EndingFailure,
-		Failure:      &Failure{State: "?", Error: "daemon died with operator credential evidence on disk"},
-		InjectedKeys: keys,
-		Artifacts:    []string{OperatorAccessFile},
-		CycleDir:     dir,
-	}
 }
 
 // dirNamesNewestFirst lists SlotDir's cycle directories (skipping any

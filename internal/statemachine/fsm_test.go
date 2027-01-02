@@ -1,9 +1,11 @@
 package statemachine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -593,7 +595,7 @@ func (h *harness) waitState(t *testing.T, want State) Status {
 
 func (h *harness) records(t *testing.T) []*cycle.Record {
 	t.Helper()
-	recs, err := cycle.Store{SlotDir: h.dir.SlotCyclesDir("runner-1")}.Recent(0, "")
+	recs, err := cycle.Store{SlotDir: h.dir.SlotCyclesDir("runner-1")}.Recent(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +626,7 @@ func (h *harness) verifyObsParityOnCleanup(t *testing.T) {
 		if t.Failed() {
 			return // the test already failed on its own terms; don't pile on
 		}
-		recs, err := cycle.Store{SlotDir: h.dir.SlotCyclesDir("runner-1")}.Recent(0, "")
+		recs, err := cycle.Store{SlotDir: h.dir.SlotCyclesDir("runner-1")}.Recent(0)
 		if err != nil {
 			return
 		}
@@ -769,11 +771,11 @@ func assertCycleFramed(t *testing.T, events []obs.Event, rec *cycle.Record) {
 
 // TestRecordOperatorKeyNotifiesWatchers pins that recording an operator debug
 // key pushes the updated audit to StreamStatus subscribers. The ambiguous
-// install-failure path records the (possibly-installed) key and then only
-// rewrites the cycle sidecar — without a notify here, a watching client never
-// sees that a privileged key may be live on the guest until some unrelated
-// status change happens to fire. A silently-withheld security fact is exactly
-// the failure mode this project exists to kill.
+// install-failure path records the (possibly-installed) key and makes no other
+// status change — without a notify here, a watching client never sees that a
+// privileged key may be live on the guest until some unrelated status change
+// happens to fire. A silently-withheld security fact is exactly the failure
+// mode this project exists to kill.
 func TestRecordOperatorKeyNotifiesWatchers(t *testing.T) {
 	job := &cycle.JobInfo{Name: "build"}
 	rec := &cycle.Record{Job: job}
@@ -2211,9 +2213,31 @@ func TestDebugFreezeFromListening(t *testing.T) {
 	}
 }
 
-// TestDebugFreezeRecordsOperatorUID pins that a Command carrying the
-// peer-cred-read operator identity lands on the write-ahead InjectedKeys
-// entry appendPending writes before any guest byte.
+func TestDebugKeyInstallLogsFingerprintAndOperator(t *testing.T) {
+	h := newHarness(t, nil)
+	h.images.maxCalls = 1
+	var logs bytes.Buffer
+	h.slot.deps.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	cancel := h.reachListening(t)
+
+	uid := uint32(503)
+	r := h.debugCmd(t, func(c *Command) { c.OperatorUID = &uid; c.OperatorUser = "bob" })
+	if r.Err != nil {
+		t.Fatalf("debug: %v", r.Err)
+	}
+	cycleID := h.slot.Status().CycleID
+	cancel()
+	<-h.runDone // the slot writes to logs until Run returns
+
+	want := `level=INFO msg="about to install an operator's debug key" cycle=` + cycleID +
+		` state=LISTENING fingerprint=SHA256:testfp comment=op@host reason=test operator_uid=503 operator_user=bob`
+	if !strings.Contains(logs.String(), want) {
+		t.Errorf("log has no line with %q:\n%s", want, logs.String())
+	}
+}
+
+// TestDebugFreezeRecordsOperatorUID pins that appendPending copies the
+// Command's operator identity to the InjectedKeys entry.
 func TestDebugFreezeRecordsOperatorUID(t *testing.T) {
 	h := newHarness(t, nil)
 	h.images.maxCalls = 1
@@ -3433,8 +3457,8 @@ func TestObsEventsOperatorRecycle(t *testing.T) {
 }
 
 // TestObsEventsDebugHold pins a debug-hold cycle's shape: the DEBUG
-// StepEntered/StepLeft pair, plus the audit trail's AuditAppend (write-ahead
-// "pending") and AuditUpdate ("ok") events carrying the operator's
+// StepEntered/StepLeft pair, plus the audit trail's AuditAppend
+// ("pending") and AuditUpdate ("ok") events carrying the operator's
 // fingerprint — the audit events are observational copies of
 // rec.InjectedKeys, never the system of record.
 func TestObsEventsDebugHold(t *testing.T) {

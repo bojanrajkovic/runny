@@ -30,7 +30,7 @@ func TestWriteAndRecent(t *testing.T) {
 			t.Fatalf("Write: %v", err)
 		}
 	}
-	recs, err := s.Recent(2, "")
+	recs, err := s.Recent(2)
 	if err != nil {
 		t.Fatalf("Recent: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestWriteAndRecent(t *testing.T) {
 
 func TestRecentEmptySlot(t *testing.T) {
 	s := Store{SlotDir: filepath.Join(t.TempDir(), "never-ran")}
-	recs, err := s.Recent(5, "")
+	recs, err := s.Recent(5)
 	if err != nil || recs != nil {
 		t.Errorf("want nil, nil for missing dir; got %v, %v", recs, err)
 	}
@@ -59,7 +59,7 @@ func TestPruneByCount(t *testing.T) {
 	if err := s.Prune(2, 0, base.Add(time.Hour)); err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
-	recs, _ := s.Recent(0, "")
+	recs, _ := s.Recent(0)
 	if len(recs) != 2 {
 		t.Errorf("after prune: %d records, want 2", len(recs))
 	}
@@ -74,7 +74,7 @@ func TestPruneByAge(t *testing.T) {
 	if err := s.Prune(0, 7*24*time.Hour, fresh.Add(time.Hour)); err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
-	recs, _ := s.Recent(0, "")
+	recs, _ := s.Recent(0)
 	if len(recs) != 1 || recs[0].CycleID != "fresh001" {
 		t.Errorf("age prune kept wrong set: %+v", recs)
 	}
@@ -91,7 +91,7 @@ func TestInjectedKeysRoundTrip(t *testing.T) {
 	if err := s.Write(rec); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	recs, err := s.Recent(1, "")
+	recs, err := s.Recent(1)
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("Recent: %v, %d", err, len(recs))
 	}
@@ -121,7 +121,7 @@ func TestInjectedKeyOperatorUIDRoundTrip(t *testing.T) {
 	if err := s.Write(rec); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	recs, err := s.Recent(1, "")
+	recs, err := s.Recent(1)
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("Recent: %v, %d", err, len(recs))
 	}
@@ -143,7 +143,7 @@ func TestInjectedKeyOperatorUIDRoundTrip(t *testing.T) {
 // TestInjectedKeyDarwinBytesUnchanged pins the exact darwin disk bytes: a
 // uid-shaped entry (no SID identity) must marshal to the same JSON it did
 // before the operator_sid field existed — the additive-only compatibility
-// contract for cycle.json and operator-access.json.
+// contract for cycle.json.
 func TestInjectedKeyDarwinBytesUnchanged(t *testing.T) {
 	uid := uint32(503)
 	k := InjectedKey{
@@ -178,7 +178,7 @@ func TestInjectedKeyOperatorSIDRoundTrip(t *testing.T) {
 	if err := s.Write(rec); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	recs, err := s.Recent(1, "")
+	recs, err := s.Recent(1)
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("Recent: %v, %d", err, len(recs))
 	}
@@ -203,7 +203,7 @@ func TestOldCycleJSONLoads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cycle.json"), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	recs, err := s.Recent(1, "")
+	recs, err := s.Recent(1)
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("Recent: %v, %d", err, len(recs))
 	}
@@ -215,11 +215,12 @@ func TestOldCycleJSONLoads(t *testing.T) {
 func TestWriteArtifactAtomic(t *testing.T) {
 	s := Store{SlotDir: filepath.Join(t.TempDir(), "runner-1")}
 	rec := record("runner-1", "art00001", time.Date(2026, 6, 9, 22, 0, 0, 0, time.UTC), ResultFailure)
-	if err := s.WriteArtifact(rec, OperatorAccessFile, []byte(`[{"fingerprint":"SHA256:x"}]`)); err != nil {
+	const name = "runner-diag.log"
+	if err := s.WriteArtifact(rec, name, []byte("first")); err != nil {
 		t.Fatalf("WriteArtifact: %v", err)
 	}
 	dir, _ := s.Dir(rec)
-	if _, err := os.Stat(filepath.Join(dir, OperatorAccessFile)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 		t.Errorf("artifact not placed: %v", err)
 	}
 	// No leftover tmp file.
@@ -230,12 +231,12 @@ func TestWriteArtifactAtomic(t *testing.T) {
 		}
 	}
 	// Artifact name registered exactly once, even on a second write.
-	if err := s.WriteArtifact(rec, OperatorAccessFile, []byte(`[{"fingerprint":"SHA256:y"}]`)); err != nil {
+	if err := s.WriteArtifact(rec, name, []byte("second")); err != nil {
 		t.Fatalf("WriteArtifact 2: %v", err)
 	}
 	count := 0
 	for _, a := range rec.Artifacts {
-		if a == OperatorAccessFile {
+		if a == name {
 			count++
 		}
 	}
@@ -244,85 +245,42 @@ func TestWriteArtifactAtomic(t *testing.T) {
 	}
 }
 
-func TestRecentSynthesizesOrphanedSidecar(t *testing.T) {
+func TestRecentSkipsDirWithNoCycleJSON(t *testing.T) {
 	s := Store{SlotDir: filepath.Join(t.TempDir(), "runner-1")}
 	base := time.Date(2026, 6, 9, 22, 0, 0, 0, time.UTC)
-	// A real cycle.json record, plus an orphaned dir with only the sidecar.
 	if err := s.Write(record("runner-1", "real0001", base, ResultSuccess)); err != nil {
 		t.Fatal(err)
 	}
-	orphan := record("runner-1", "orph0002", base.Add(time.Minute), ResultFailure)
-	keys := []InjectedKey{{Fingerprint: "SHA256:abc", Injected: base.Add(time.Minute), Outcome: "armed", State: "JOB"}}
-	data, _ := json.Marshal(keys)
-	if err := s.WriteArtifact(orphan, OperatorAccessFile, data); err != nil {
+	unfinished := record("runner-1", "part0002", base.Add(time.Minute), ResultFailure)
+	if err := s.WriteArtifact(unfinished, "runner-diag.log", []byte("diag")); err != nil {
 		t.Fatal(err)
 	}
-	// Remove the cycle.json the orphan dir would have (WriteArtifact created
-	// only the dir + sidecar; no cycle.json was written for the orphan).
-	recs, err := s.Recent(0, "")
+	recs, err := s.Recent(0)
 	if err != nil {
 		t.Fatalf("Recent: %v", err)
 	}
-	if len(recs) != 2 {
-		t.Fatalf("got %d records, want 2 (real + synthesized orphan)", len(recs))
-	}
-	// Newest first: orphan (later timestamp) leads.
-	stub := recs[0]
-	if stub.CycleID != "orph0002" || stub.Result != ResultFailure {
-		t.Errorf("orphan stub wrong: %+v", stub)
-	}
-	if stub.Failure == nil || stub.Failure.State != "?" {
-		t.Errorf("orphan stub failure = %+v", stub.Failure)
-	}
-	if len(stub.InjectedKeys) != 1 || stub.InjectedKeys[0].Fingerprint != "SHA256:abc" {
-		t.Errorf("orphan stub keys = %+v", stub.InjectedKeys)
-	}
-	// The stub is synthesized fresh by today's daemon code, not read off an
-	// old pre-Ending cycle.json — it must not be left at the Ending zero
-	// value, which is reserved for genuinely legacy records.
-	if stub.Ending != EndingFailure {
-		t.Errorf("orphan stub Ending = %q, want %q", stub.Ending, EndingFailure)
+	if len(recs) != 1 || recs[0].CycleID != "real0001" {
+		t.Errorf("got %+v, want only real0001", recs)
 	}
 }
 
-// A live in-progress cycle has a write-ahead sidecar but no cycle.json yet
-// (it lands at finishCycle) — it must NOT be synthesized as a phantom orphan
-// failure. Passing its CycleID as the live cycle suppresses the stub; the same
-// dir surfaces as an orphan only once it is no longer live (a crash).
-func TestRecentSuppressesLiveCycleOrphan(t *testing.T) {
-	s := Store{SlotDir: filepath.Join(t.TempDir(), "runner-1")}
-	base := time.Date(2026, 6, 9, 22, 0, 0, 0, time.UTC)
-	live := record("runner-1", "live0001", base, ResultFailure)
-	keys := []InjectedKey{{Fingerprint: "SHA256:abc", Injected: base, Outcome: "armed", State: "JOB"}}
-	data, _ := json.Marshal(keys)
-	if err := s.WriteArtifact(live, OperatorAccessFile, data); err != nil {
-		t.Fatal(err)
-	}
-	if recs, err := s.Recent(0, "live0001"); err != nil || len(recs) != 0 {
-		t.Errorf("live cycle synthesized as an orphan: recs=%+v err=%v", recs, err)
-	}
-	if recs, _ := s.Recent(0, ""); len(recs) != 1 {
-		t.Errorf("crashed orphan (no live cycle) should surface: recs=%+v", recs)
-	}
-}
-
-func TestPruneAgesOrphanedSidecar(t *testing.T) {
-	// The §9 bound: Recent surfaces an orphaned sidecar, but Prune still ages
-	// it under normal retention (an interrupted attempt is not kept forever).
+func TestPruneRemovesOldDirWithNoCycleJSON(t *testing.T) {
 	s := Store{SlotDir: filepath.Join(t.TempDir(), "runner-1")}
 	old := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	fresh := time.Date(2026, 6, 9, 0, 0, 0, 0, time.UTC)
-	orphan := record("runner-1", "old00001", old, ResultFailure)
-	data, _ := json.Marshal([]InjectedKey{{Fingerprint: "SHA256:x", Injected: old, Outcome: "pending", State: "LISTENING"}})
-	if err := s.WriteArtifact(orphan, OperatorAccessFile, data); err != nil {
+	unfinished := record("runner-1", "old00001", old, ResultFailure)
+	if err := s.WriteArtifact(unfinished, "runner-diag.log", []byte("diag")); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Prune(0, 7*24*time.Hour, fresh); err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
-	recs, _ := s.Recent(0, "")
-	if len(recs) != 0 {
-		t.Errorf("aged orphan still present: %+v", recs)
+	entries, err := os.ReadDir(s.SlotDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("Prune left %v, want no dirs", entries)
 	}
 }
 
@@ -338,7 +296,7 @@ func TestRecentSetsCycleDir(t *testing.T) {
 	if rec.CycleDir == "" {
 		t.Error("Write did not set CycleDir on the record")
 	}
-	recs, err := s.Recent(1, "")
+	recs, err := s.Recent(1)
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("Recent: %v, %d", err, len(recs))
 	}
@@ -352,43 +310,6 @@ func TestRecentSetsCycleDir(t *testing.T) {
 	}
 	// CycleDir must not be persisted in cycle.json; json:"-" enforces this at
 	// compile time, so no runtime check is needed here.
-}
-
-func TestOrphanCycleDirIsRealDir(t *testing.T) {
-	// An orphan record has a Started = InjectedKey.Injected, not the real cycle
-	// start; Dir(r) would therefore reconstruct a different (wrong) directory.
-	// Recent() must populate CycleDir from the scanned dir, not from Dir(r).
-	s := Store{SlotDir: filepath.Join(t.TempDir(), "runner-1")}
-	cycleStart := time.Date(2026, 6, 9, 22, 0, 0, 0, time.UTC)
-	// The sidecar's injection time is later than the cycle start — this
-	// simulates the real mismatch between directory name and orphan.Started.
-	injected := cycleStart.Add(5 * time.Minute)
-	orphan := record("runner-1", "orph0001", cycleStart, ResultFailure)
-	keys := []InjectedKey{{Fingerprint: "SHA256:abc", Injected: injected, Outcome: "armed", State: "JOB"}}
-	data, _ := json.Marshal(keys)
-	if err := s.WriteArtifact(orphan, OperatorAccessFile, data); err != nil {
-		t.Fatal(err)
-	}
-	// No cycle.json — this is a crash orphan.
-	recs, err := s.Recent(0, "")
-	if err != nil || len(recs) != 1 {
-		t.Fatalf("Recent: %v, %d", err, len(recs))
-	}
-	stub := recs[0]
-	if stub.CycleDir == "" {
-		t.Error("synthesized orphan has empty CycleDir")
-	}
-	// The real dir must exist; Dir(stub) would produce a different path because
-	// stub.Started = injected, not cycleStart.
-	if _, err := os.Stat(stub.CycleDir); err != nil {
-		t.Errorf("orphan CycleDir %q does not exist: %v", stub.CycleDir, err)
-	}
-	// Dir(stub) reconstructs from stub.Started = injected, not cycleStart, so
-	// it must produce a different path than the real scanned dir.
-	wrongDir, _ := s.Dir(stub)
-	if wrongDir == stub.CycleDir {
-		t.Errorf("Dir(stub) == stub.CycleDir (%q): orphan could self-reconstruct, undermining the whole fix", stub.CycleDir)
-	}
 }
 
 func TestNewIDShape(t *testing.T) {
@@ -411,7 +332,7 @@ func TestEndingRoundTrips(t *testing.T) {
 	if err := s.Write(rec); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	recs, err := s.Recent(0, "")
+	recs, err := s.Recent(0)
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("Recent: %v, %d", err, len(recs))
 	}

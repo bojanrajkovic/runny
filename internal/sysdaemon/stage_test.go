@@ -88,9 +88,8 @@ func TestPlanStageRejectsDifferentKeysWithTheSameFileName(t *testing.T) {
 		name          string
 		first, second string
 	}{
-		{"neither key is in the home folder", filepath.Join(opHome, "one", "app.pem"), filepath.Join(opHome, "two", "app.pem")},
-		{"one key is already in the home folder", filepath.Join(homeDir, "app.pem"), filepath.Join(opHome, "app.pem")},
-		// macOS and Windows disks ignore case by default, so the second copy would replace the first.
+		{"neither key is in homeDir", filepath.Join(opHome, "one", "app.pem"), filepath.Join(opHome, "two", "app.pem")},
+		{"one key is already in homeDir", filepath.Join(homeDir, "app.pem"), filepath.Join(opHome, "app.pem")},
 		{"the names differ only in case", filepath.Join(opHome, "one", "app.pem"), filepath.Join(opHome, "two", "App.pem")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

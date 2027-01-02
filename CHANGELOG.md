@@ -1,5 +1,76 @@
 # Changelog
 
+## [2.0.0](https://github.com/bojanrajkovic/runny/compare/v1.2.2...v2.0.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oci:** use go-containerregistry for registry auth ([#605](https://github.com/bojanrajkovic/runny/issues/605))
+* **statemachine:** log debug-key installs, delete the audit file ([#603](https://github.com/bojanrajkovic/runny/issues/603))
+* **home:** check runner-name length with one config rule ([#602](https://github.com/bojanrajkovic/runny/issues/602))
+* **sysdaemon:** reject key files that share a name ([#599](https://github.com/bojanrajkovic/runny/issues/599))
+* **runnyctl:** remove --respawn-timeout and the protocol check ([#596](https://github.com/bojanrajkovic/runny/issues/596))
+* stop the daemon from looking for a newer runnyd ([#584](https://github.com/bojanrajkovic/runny/issues/584))
+* **runnyctl:** confirm a reload by polling status ([#583](https://github.com/bojanrajkovic/runny/issues/583))
+* set operator access at install ([#581](https://github.com/bojanrajkovic/runny/issues/581))
+* remove the API that only the app used ([#580](https://github.com/bojanrajkovic/runny/issues/580))
+* remove the Runny app ([#579](https://github.com/bojanrajkovic/runny/issues/579))
+
+### Features
+
+* remove the API that only the app used ([#580](https://github.com/bojanrajkovic/runny/issues/580)) ([993f6a6](https://github.com/bojanrajkovic/runny/commit/993f6a6abe3493faf5f49177108dbc39b88dea81))
+* remove the Runny app ([#579](https://github.com/bojanrajkovic/runny/issues/579)) ([9af99d4](https://github.com/bojanrajkovic/runny/commit/9af99d45c53da2c9abdb9cf592861446a74a00f0))
+* **runnyctl:** confirm a reload by polling status ([#583](https://github.com/bojanrajkovic/runny/issues/583)) ([96cdbd2](https://github.com/bojanrajkovic/runny/commit/96cdbd28232dcc5f306a6811e8e0957ade65c0ad))
+* **runnyctl:** install the per-user daemon with install-daemon --user ([#578](https://github.com/bojanrajkovic/runny/issues/578)) ([0c38416](https://github.com/bojanrajkovic/runny/commit/0c38416ea7c4355a3b154ef728eac0d7c931abba))
+* **runnyd:** simplify -doctor and remove the competing-registration check ([#586](https://github.com/bojanrajkovic/runny/issues/586)) ([8fec81d](https://github.com/bojanrajkovic/runny/commit/8fec81d1656897bdf3b80124bd244bc8f6f6e280))
+* **runnyd:** start during a GitHub or registry outage ([#585](https://github.com/bojanrajkovic/runny/issues/585)) ([2b78f7a](https://github.com/bojanrajkovic/runny/commit/2b78f7a46559f1ad13818c1d14fb4f4cfce222b7))
+* set operator access at install ([#581](https://github.com/bojanrajkovic/runny/issues/581)) ([3fceafd](https://github.com/bojanrajkovic/runny/commit/3fceafd4b012e19e64f8bddfa1589c2bf860cd56))
+* stop the daemon from looking for a newer runnyd ([#584](https://github.com/bojanrajkovic/runny/issues/584)) ([6c4ba47](https://github.com/bojanrajkovic/runny/commit/6c4ba478cfba7ba0aa40d0b687e304216b09ecc5))
+
+
+### Bug Fixes
+
+* **deploy:** show config warnings after a Chocolatey upgrade ([#575](https://github.com/bojanrajkovic/runny/issues/575)) ([fb94459](https://github.com/bojanrajkovic/runny/commit/fb94459aad3c20000fbf1b48fae661f0808958cc))
+* **deps:** migrate to github.com/Code-Hex/vz/v4 ([#528](https://github.com/bojanrajkovic/runny/issues/528)) ([2905e1c](https://github.com/bojanrajkovic/runny/commit/2905e1c0a3e7d1e8faf0ce17ba659c62d2f649ef))
+* **deps:** update module github.com/pierrec/lz4/v4 to v4.2.0 ([#561](https://github.com/bojanrajkovic/runny/issues/561)) ([4bf8468](https://github.com/bojanrajkovic/runny/commit/4bf8468ee83aeb373a2dfa58bd930b401c229e22))
+* **deps:** update module golang.org/x/crypto to v0.61.0 ([#542](https://github.com/bojanrajkovic/runny/issues/542)) ([3aaed41](https://github.com/bojanrajkovic/runny/commit/3aaed41e0262e661d3e98eb906edc783356c5a13))
+* **deps:** update module golang.org/x/crypto to v0.62.0 ([#554](https://github.com/bojanrajkovic/runny/issues/554)) ([f06903d](https://github.com/bojanrajkovic/runny/commit/f06903dfcf9f40b3cd74ef99e833c1ef87dc7192))
+* **deps:** update module golang.org/x/net to v0.64.0 [security] ([#540](https://github.com/bojanrajkovic/runny/issues/540)) ([1197ef6](https://github.com/bojanrajkovic/runny/commit/1197ef6447d26f525a3f371d9c66bc3d0c1377d8))
+* **deps:** update module google.golang.org/grpc to v1.85.1 ([#541](https://github.com/bojanrajkovic/runny/issues/541)) ([1aa2c2a](https://github.com/bojanrajkovic/runny/commit/1aa2c2a6f54107d0fed03503a8a7b10229e47df7))
+* **deps:** update module google.golang.org/grpc to v1.86.0 ([#547](https://github.com/bojanrajkovic/runny/issues/547)) ([05f08dc](https://github.com/bojanrajkovic/runny/commit/05f08dcc8f6cd43dbb315cb8c29cdd7745080e37))
+* **home:** strip the digest before the tag in bundle folder names ([#607](https://github.com/bojanrajkovic/runny/issues/607)) ([4a14c3a](https://github.com/bojanrajkovic/runny/commit/4a14c3a5419e9daf8db6f914a04103d9198333c4))
+* point install and reload messages at the supported config steps ([#576](https://github.com/bojanrajkovic/runny/issues/576)) ([f2000ce](https://github.com/bojanrajkovic/runny/commit/f2000cee2c49ec8105a31c2c0723498859c87634))
+* **statemachine:** arm the debug hold again after a disarm ([#592](https://github.com/bojanrajkovic/runny/issues/592)) ([eb80d93](https://github.com/bojanrajkovic/runny/commit/eb80d9373d17930f3e6a55bceec59093dbee6ddf))
+* **statemachine:** write pause and resume directly to the slot ([#582](https://github.com/bojanrajkovic/runny/issues/582)) ([e8f220a](https://github.com/bojanrajkovic/runny/commit/e8f220ac1e6ed7db2573f4381f86649b7cbda489))
+* **sysdaemon:** rewrite each key path once at install ([#601](https://github.com/bojanrajkovic/runny/issues/601)) ([1892f26](https://github.com/bojanrajkovic/runny/commit/1892f266dbab1374f73140770a4092d01eec8a88))
+* **vm:** bound the graceful stop request ([#527](https://github.com/bojanrajkovic/runny/issues/527)) ([e099f99](https://github.com/bojanrajkovic/runny/commit/e099f99cbe553e9c19b9110a2eacd297402f17cd))
+* **vm:** bound VM configuration in Boot ([#529](https://github.com/bojanrajkovic/runny/issues/529)) ([4d51427](https://github.com/bojanrajkovic/runny/commit/4d51427c2315074cafc463cef9c8524d6c677c6c))
+* **winhcs:** log vendored HCS messages at the right level ([#569](https://github.com/bojanrajkovic/runny/issues/569)) ([4b1023b](https://github.com/bojanrajkovic/runny/commit/4b1023b0b0d8d7864da62dd41a79840e5ca03b48))
+
+
+### Refactoring
+
+* **home:** check runner-name length with one config rule ([#602](https://github.com/bojanrajkovic/runny/issues/602)) ([1dc966e](https://github.com/bojanrajkovic/runny/commit/1dc966e2f892931a6e99b94b725073723004756e))
+* **images:** delete partial downloads at startup ([#593](https://github.com/bojanrajkovic/runny/issues/593)) ([79de512](https://github.com/bojanrajkovic/runny/commit/79de512fd5e8f7bdcebea30a3d55a9e0ded900e2))
+* **images:** delete the VHDX parent scan from prune ([#606](https://github.com/bojanrajkovic/runny/issues/606)) ([3579f0d](https://github.com/bojanrajkovic/runny/commit/3579f0d038a6467809a59b8761eaf7eb2e0a7780))
+* **images:** fail a pull immediately when the disk is short ([#604](https://github.com/bojanrajkovic/runny/issues/604)) ([53c1ae2](https://github.com/bojanrajkovic/runny/commit/53c1ae222b9b05d98dfe62785b54e991595b305b))
+* **oci:** use go-containerregistry for registry auth ([#605](https://github.com/bojanrajkovic/runny/issues/605)) ([5741a40](https://github.com/bojanrajkovic/runny/commit/5741a402832bebe6063f3f45fdf932b4c8ad9d75))
+* **runnyctl:** remove --respawn-timeout and the protocol check ([#596](https://github.com/bojanrajkovic/runny/issues/596)) ([424da41](https://github.com/bojanrajkovic/runny/commit/424da413fb9db10503b0a70c62659caf9b2bf4dd))
+* **runnyd:** run the drain in one goroutine ([#588](https://github.com/bojanrajkovic/runny/issues/588)) ([b98789e](https://github.com/bojanrajkovic/runny/commit/b98789e5a55098d8df82951108f59dce29c78657))
+* **socket:** look up the operator's username with a plain call ([#594](https://github.com/bojanrajkovic/runny/issues/594)) ([f0f19bd](https://github.com/bojanrajkovic/runny/commit/f0f19bd038d44938baafcf3bab1ea5f19876fa9a))
+* **statemachine:** log debug-key installs, delete the audit file ([#603](https://github.com/bojanrajkovic/runny/issues/603)) ([bbc9994](https://github.com/bojanrajkovic/runny/commit/bbc99941b8a9f7b0fef811a9275a34ce3236748a))
+* **statemachine:** return a cycle's ending as one value ([#589](https://github.com/bojanrajkovic/runny/issues/589)) ([bc9abd9](https://github.com/bojanrajkovic/runny/commit/bc9abd955f00db54695a4f51b2cb1ffb6e49cb51))
+* **statemachine:** trim the debug-key code ([#590](https://github.com/bojanrajkovic/runny/issues/590)) ([6c9ec37](https://github.com/bojanrajkovic/runny/commit/6c9ec378239d39673249b96a6d1ec464186f1450))
+* **sysdaemon:** reject key files that share a name ([#599](https://github.com/bojanrajkovic/runny/issues/599)) ([f0005ce](https://github.com/bojanrajkovic/runny/commit/f0005cebe05cb8ebe23c453dea06dab35ceadd6d))
+* trim telemetry tests and fold notify into the status cell ([#595](https://github.com/bojanrajkovic/runny/issues/595)) ([f8c854c](https://github.com/bojanrajkovic/runny/commit/f8c854cbbba58f7563644adb2e9405a0d7b8c446))
+* trim the resume check, the output buffer, and the ACL limit ([#600](https://github.com/bojanrajkovic/runny/issues/600)) ([8825cc5](https://github.com/bojanrajkovic/runny/commit/8825cc518e2dfde92a1e8f5f816ca25c18605faf))
+* **vm:** wait for a terminal state by re-reading it ([#526](https://github.com/bojanrajkovic/runny/issues/526)) ([7228c46](https://github.com/bojanrajkovic/runny/commit/7228c46d34436431708da96f23ffc17031f5e269))
+
+
+### Build
+
+* make macOS 15 the darwin floor ([#524](https://github.com/bojanrajkovic/runny/issues/524)) ([c6bef9a](https://github.com/bojanrajkovic/runny/commit/c6bef9ae2214dfbbc2da71c0f13b97e5281d9895))
+
 ## [1.2.2](https://github.com/bojanrajkovic/runny/compare/v1.2.1...v1.2.2) (2026-12-10)
 
 

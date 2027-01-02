@@ -53,9 +53,8 @@ type Ensurer struct {
 	Events obs.Emitter
 	Log    *slog.Logger
 
-	// Test seams, nil → the real implementations (the imagePuller
-	// attempt/diskFree pattern): resolve is the registry manifest
-	// round-trip, acquire subscribes to the shared pull of dir.
+	// Test seams, nil → the real implementations: resolve is the registry
+	// manifest round-trip, acquire subscribes to the shared pull of dir.
 	resolve func(ctx context.Context) (string, error)
 	acquire func(dir string, ref oci.Ref, report func(string)) (chan ensureResult, func())
 }
@@ -120,11 +119,9 @@ func (e *Ensurer) Ensure(ctx context.Context, report func(string), onDigestResol
 	e.log().Info("pulling image", "ref", e.Ref.String(), "digest", digest)
 	// Delegate the byte-pull to the shared per-dir puller: concurrent slots of a
 	// pool enter ENSURE_IMAGE together, and this lets them share one in-flight
-	// pull AND its outcome — including a bounded, shared wait when the pull is
-	// deterministically doomed (disk headroom), instead of each slot re-running
-	// the doomed pull and churning its own backoff. Resolve and the
-	// cache check stay per-slot above; the puller is keyed by the content-
-	// addressed dir, so every subscriber necessarily wants this exact digest.
+	// pull and its result. Resolve and the cache check stay per-slot above; the
+	// puller is keyed by the content-addressed dir, so every subscriber
+	// necessarily wants this exact digest.
 	pinned := e.Ref
 	pinned.Digest = digest // pull exactly what we resolved
 	acquire := e.acquire
@@ -140,9 +137,8 @@ func (e *Ensurer) Ensure(ctx context.Context, report func(string), onDigestResol
 		defer release()
 		// The subscriber has no stall watch of its own: its liveness is the
 		// puller's contract — the puller always reaches a terminal finish (a
-		// per-attempt stall watch bounds each pull, diskHoldBudget bounds the
-		// disk hold, and a panic is converted to a terminal error) — or this
-		// ctx is cancelled.
+		// stall watch bounds the pull, and a panic is converted to a terminal
+		// error) — or this ctx is cancelled.
 		select {
 		case res := <-sub:
 			if res.err != nil {

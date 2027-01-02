@@ -18,51 +18,30 @@ import (
 	"github.com/bojanrajkovic/runny/internal/tart"
 )
 
-// testProto is the canonical test puller: stubbed-seam-ready, with short
-// hold/poll budgets. Both this file's testAcquire and metrics_test.go's
-// metricAcquire build on it so the two suites exercise identically-configured
-// pullers.
-func testProto(dir string) *imagePuller {
+// testProto returns an unstarted puller for dir that runs attempt instead of a
+// real pull.
+func testProto(dir string, attempt func(context.Context) (string, error)) *imagePuller {
 	return &imagePuller{
 		destDir: dir, ref: oci.Ref{Host: "h", Name: "n", Tag: "t"},
-		stall: time.Second, log: slog.Default(),
-		holdBudget: 40 * time.Millisecond, pollInterval: 5 * time.Millisecond,
+		stall: time.Second, log: slog.Default(), attempt: attempt,
 	}
 }
 
-// testPullerWithSeams is a testProto with its attempt/diskFree seams
-// stubbed — the shared build step testAcquire and testAcquireWithEvents
-// both start from, so the one extra field the latter sets (events) is the
-// only difference between the two call sites.
-func testPullerWithSeams(dir string,
-	attempt func(context.Context) (string, error),
-	diskFree func(string) (uint64, error),
-) *imagePuller {
-	proto := testProto(dir)
-	proto.attempt = attempt
-	proto.diskFree = diskFree
-	return proto
-}
-
-// testAcquire subscribes to a puller for dir with stubbed seams (attempt /
-// diskFree), exercising the registry + run-loop without a live registry or a
-// real filesystem.
+// testAcquire subscribes to a puller for dir that runs attempt.
 func testAcquire(t *testing.T, dir string, report func(string),
 	attempt func(context.Context) (string, error),
-	diskFree func(string) (uint64, error),
 ) (chan ensureResult, func()) {
 	t.Helper()
-	return acquirePuller(dir, report, testPullerWithSeams(dir, attempt, diskFree))
+	return acquirePuller(dir, report, testProto(dir, attempt))
 }
 
 // testAcquireWithEvents is testAcquire plus a fake obs.Emitter wired onto
 // the puller's own pull scope.
 func testAcquireWithEvents(t *testing.T, dir string, emit obs.Emitter,
 	attempt func(context.Context) (string, error),
-	diskFree func(string) (uint64, error),
 ) (chan ensureResult, func()) {
 	t.Helper()
-	proto := testPullerWithSeams(dir, attempt, diskFree)
+	proto := testProto(dir, attempt)
 	proto.events = emit
 	return acquirePuller(dir, nil, proto)
 }
@@ -78,10 +57,6 @@ func recvWithin(t *testing.T, sub chan ensureResult, within time.Duration) ensur
 	}
 }
 
-func okFree(uint64) func(string) (uint64, error) {
-	return func(string) (uint64, error) { return 1 << 62, nil }
-}
-
 // Concurrent subscribers to one dir share a single pull attempt and both
 // receive its outcome — the core guarantee.
 func TestPullerSharesOutcomeAcrossSubscribers(t *testing.T) {
@@ -93,9 +68,9 @@ func TestPullerSharesOutcomeAcrossSubscribers(t *testing.T) {
 		<-release // hold the pull open so the second subscriber joins mid-flight
 		return "sha256:shared", nil
 	}
-	subA, relA := testAcquire(t, dir, nil, attempt, okFree(0))
+	subA, relA := testAcquire(t, dir, nil, attempt)
 	defer relA()
-	subB, relB := testAcquire(t, dir, nil, attempt, okFree(0))
+	subB, relB := testAcquire(t, dir, nil, attempt)
 	defer relB()
 
 	close(release)
@@ -125,7 +100,7 @@ func TestPullerPrepareBundleDiskFailureWipesDestDir(t *testing.T) {
 	prepareBundleDiskFn = func(tart.Bundle) error { return wantErr }
 	t.Cleanup(func() { prepareBundleDiskFn = prev })
 
-	sub, rel := testAcquire(t, dir, nil, attempt, okFree(0))
+	sub, rel := testAcquire(t, dir, nil, attempt)
 	defer rel()
 	r := recvWithin(t, sub, time.Second)
 	if !errors.Is(r.err, wantErr) {
@@ -136,77 +111,31 @@ func TestPullerPrepareBundleDiskFailureWipesDestDir(t *testing.T) {
 	}
 }
 
-// A deterministic disk-headroom failure holds (polling free space) instead of
-// re-pulling, and once headroom appears the next attempt succeeds — all
-// subscribers advance, no FSM round-trip.
-func TestPullerDiskHoldThenRecover(t *testing.T) {
+// When the image doesn't fit on the disk, the puller tries once and sends the
+// error to every subscriber.
+func TestPullerSendsHeadroomErrorToEverySubscriberAfterOneAttempt(t *testing.T) {
 	dir := t.TempDir()
-	var attempts atomic.Int32
+	short := &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
+	var calls atomic.Int32
+	release := make(chan struct{})
 	attempt := func(ctx context.Context) (string, error) {
-		if attempts.Add(1) == 1 {
-			return "", &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
+		calls.Add(1)
+		<-release // keep the pull running until both subscribers have joined
+		return "", short
+	}
+	subA, relA := testAcquire(t, dir, nil, attempt)
+	defer relA()
+	subB, relB := testAcquire(t, dir, nil, attempt)
+	defer relB()
+
+	close(release)
+	for name, sub := range map[string]chan ensureResult{"A": subA, "B": subB} {
+		if r := recvWithin(t, sub, time.Second); !errors.Is(r.err, short) {
+			t.Errorf("subscriber %s got error %v, want %v", name, r.err, short)
 		}
-		return "sha256:recovered", nil
 	}
-	var polls atomic.Int32
-	diskFree := func(string) (uint64, error) {
-		// Short for the first poll, then plenty (triggers a retry).
-		if polls.Add(1) <= 1 {
-			return 1, nil
-		}
-		return 1 << 62, nil
-	}
-	sub, rel := testAcquire(t, dir, nil, attempt, diskFree)
-	defer rel()
-
-	r := recvWithin(t, sub, 2*time.Second)
-	if r.err != nil || r.digest != "sha256:recovered" {
-		t.Fatalf("got (%q, %v), want (sha256:recovered, nil)", r.digest, r.err)
-	}
-	if attempts.Load() != 2 {
-		t.Fatalf("attempts = %d, want 2 (one doomed, one after headroom)", attempts.Load())
-	}
-}
-
-// A permanently-full disk gives up after the bounded hold window and broadcasts
-// the typed disk error — no infinite loop.
-func TestPullerDiskGiveUpBounded(t *testing.T) {
-	dir := t.TempDir()
-	attempt := func(ctx context.Context) (string, error) {
-		return "", &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
-	}
-	diskFree := func(string) (uint64, error) { return 1, nil } // never enough
-
-	sub, rel := testAcquire(t, dir, nil, attempt, diskFree)
-	defer rel()
-
-	r := recvWithin(t, sub, 2*time.Second)
-	var dh *oci.DiskHeadroomError
-	if !errors.As(r.err, &dh) {
-		t.Fatalf("give-up error = %v, want a wrapped *DiskHeadroomError", r.err)
-	}
-}
-
-// A disk that oscillates at the headroom threshold — free space appears on the
-// probe but the pull still fails (space eaten before PullTo's guard re-checks) —
-// must NOT keep the puller alive forever. The hold budget is cumulative across
-// re-attempts, so it gives up within the window instead of churning re-pulls.
-// Without the cumulative deadline this test hangs (recvWithin times out).
-func TestPullerDiskOscillationGivesUp(t *testing.T) {
-	dir := t.TempDir()
-	attempt := func(ctx context.Context) (string, error) {
-		// Every attempt fails the guard, even though the probe below says ok.
-		return "", &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
-	}
-	diskFree := func(string) (uint64, error) { return 1 << 62, nil } // probe always says ok
-
-	sub, rel := testAcquire(t, dir, nil, attempt, diskFree)
-	defer rel()
-
-	r := recvWithin(t, sub, 2*time.Second)
-	var dh *oci.DiskHeadroomError
-	if !errors.As(r.err, &dh) {
-		t.Fatalf("oscillation give-up error = %v, want a wrapped *DiskHeadroomError", r.err)
+	if got := calls.Load(); got != 1 {
+		t.Errorf("attempt ran %d times, want 1", got)
 	}
 }
 
@@ -216,7 +145,7 @@ func TestPullerTransientPassthrough(t *testing.T) {
 	dir := t.TempDir()
 	boom := errors.New("registry 503")
 	attempt := func(ctx context.Context) (string, error) { return "", boom }
-	sub, rel := testAcquire(t, dir, nil, attempt, okFree(0))
+	sub, rel := testAcquire(t, dir, nil, attempt)
 	defer rel()
 
 	r := recvWithin(t, sub, time.Second)
@@ -236,7 +165,7 @@ func TestPullerLastOutStopsAndDeregisters(t *testing.T) {
 		<-ctx.Done() // a long pull, interruptible by ctx
 		return "", ctx.Err()
 	}
-	_, rel := testAcquire(t, dir, nil, attempt, okFree(0))
+	_, rel := testAcquire(t, dir, nil, attempt)
 	<-started
 	rel()
 
@@ -265,8 +194,8 @@ func TestPullerRecycleOneKeepsPullAlive(t *testing.T) {
 			return "", ctx.Err()
 		}
 	}
-	subA, relA := testAcquire(t, dir, nil, attempt, okFree(0))
-	subB, relB := testAcquire(t, dir, nil, attempt, okFree(0))
+	subA, relA := testAcquire(t, dir, nil, attempt)
+	subB, relB := testAcquire(t, dir, nil, attempt)
 	defer relB()
 
 	relA()         // A bails while the pull is still open
@@ -283,7 +212,7 @@ func TestPullerRecycleOneKeepsPullAlive(t *testing.T) {
 func TestPullerPanicBroadcasts(t *testing.T) {
 	dir := t.TempDir()
 	attempt := func(ctx context.Context) (string, error) { panic("boom in the pull") }
-	sub, rel := testAcquire(t, dir, nil, attempt, okFree(0))
+	sub, rel := testAcquire(t, dir, nil, attempt)
 	defer rel()
 
 	r := recvWithin(t, sub, time.Second)
@@ -302,7 +231,7 @@ func TestPullerRegistryRaceNoHang(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sub, rel := testAcquire(t, dir, nil, attempt, okFree(0))
+			sub, rel := testAcquire(t, dir, nil, attempt)
 			select {
 			case <-sub:
 			case <-time.After(2 * time.Second):
@@ -333,10 +262,10 @@ func TestPullerSubscribeAtTerminalNeverHangs(t *testing.T) {
 		dir := t.TempDir()
 		attempt := func(ctx context.Context) (string, error) { return "sha256:x", nil }
 		// First subscriber starts the puller, which finishes ~immediately.
-		subA, relA := testAcquire(t, dir, nil, attempt, okFree(0))
+		subA, relA := testAcquire(t, dir, nil, attempt)
 		// Second subscriber races the finish: either it joins in time and is
 		// delivered to, or it arrives post-finish and starts a fresh puller.
-		subB, relB := testAcquire(t, dir, nil, attempt, okFree(0))
+		subB, relB := testAcquire(t, dir, nil, attempt)
 		recvWithin(t, subA, time.Second)
 		recvWithin(t, subB, time.Second)
 		relA()
@@ -353,7 +282,7 @@ func TestPullerEmitsStartedAndFinishedWithPullIdentity(t *testing.T) {
 	dir := t.TempDir()
 	cap := &eventCapture{}
 	attempt := func(ctx context.Context) (string, error) { return "sha256:x", nil }
-	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, okFree(0))
+	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	defer rel()
 	recvWithin(t, sub, time.Second)
 
@@ -391,9 +320,9 @@ func TestPullerTwoSubscribersEmitExactlyOnePullFinished(t *testing.T) {
 		<-release // hold the pull open so the second subscriber joins mid-flight
 		return "sha256:shared", nil
 	}
-	subA, relA := testAcquireWithEvents(t, dir, cap.emit, attempt, okFree(0))
+	subA, relA := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	defer relA()
-	subB, relB := testAcquire(t, dir, nil, attempt, okFree(0))
+	subB, relB := testAcquire(t, dir, nil, attempt)
 	defer relB()
 
 	close(release)
@@ -444,7 +373,7 @@ func TestPullerHTTPTrafficCarriesPullScope(t *testing.T) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return "sha256:x", nil
 	}
-	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, okFree(0))
+	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	defer rel()
 	recvWithin(t, sub, time.Second)
 
@@ -466,29 +395,21 @@ func TestPullerHTTPTrafficCarriesPullScope(t *testing.T) {
 	}
 }
 
-// The disk-hold retry status (p.report) lands as a KindDetail on the pull
-// scope — runny.progress.last is visible against the pull, not just each
-// subscribing cycle.
-func TestPullerDiskHoldEmitsDetailUnderPullScope(t *testing.T) {
+// p.report emits each progress line as a KindDetail event on the pull's scope,
+// so runny.progress.last appears on the pull as well as on each subscribing
+// cycle.
+func TestPullerEmitsDetailUnderPullScope(t *testing.T) {
 	dir := t.TempDir()
 	cap := &eventCapture{}
-	var attempts atomic.Int32
-	attempt := func(ctx context.Context) (string, error) {
-		if attempts.Add(1) == 1 {
-			return "", &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
-		}
-		return "sha256:recovered", nil
+	proto := testProto(dir, nil)
+	proto.events = cap.emit
+	proto.attempt = func(context.Context) (string, error) {
+		proto.report("pulled 1.0 GiB")
+		return "sha256:x", nil
 	}
-	var polls atomic.Int32
-	diskFree := func(string) (uint64, error) {
-		if polls.Add(1) <= 1 {
-			return 1, nil
-		}
-		return 1 << 62, nil
-	}
-	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, diskFree)
+	sub, rel := acquirePuller(dir, nil, proto)
 	defer rel()
-	recvWithin(t, sub, 2*time.Second)
+	recvWithin(t, sub, time.Second)
 
 	var sawDetail bool
 	for _, e := range cap.all() {
@@ -500,7 +421,7 @@ func TestPullerDiskHoldEmitsDetailUnderPullScope(t *testing.T) {
 		}
 	}
 	if !sawDetail {
-		t.Fatal("expected at least one KindDetail from the disk-hold retry status")
+		t.Fatal("got no KindDetail event, want one for the progress line")
 	}
 }
 
@@ -511,7 +432,7 @@ func TestPullerEmitsFinishedOnPanic(t *testing.T) {
 	dir := t.TempDir()
 	cap := &eventCapture{}
 	attempt := func(ctx context.Context) (string, error) { panic("boom in the pull") }
-	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, okFree(0))
+	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	defer rel()
 	recvWithin(t, sub, time.Second)
 
@@ -539,7 +460,7 @@ func TestPullerEmitsFinishedEvenAfterLastSubscriberLeaves(t *testing.T) {
 		<-proceed // the pull already committed to disk; ignore cancellation
 		return "sha256:landed", nil
 	}
-	_, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, okFree(0))
+	_, rel := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	<-started
 	rel()          // the only subscriber leaves mid-attempt
 	close(proceed) // let the attempt land anyway
@@ -567,7 +488,7 @@ func TestPullerEmitsFinishedWithErrorOutcome(t *testing.T) {
 	cap := &eventCapture{}
 	boom := errors.New("registry 503")
 	attempt := func(ctx context.Context) (string, error) { return "", boom }
-	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, okFree(0))
+	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	defer rel()
 	recvWithin(t, sub, time.Second)
 
@@ -599,7 +520,7 @@ func TestPullerCancelledEmitsNoFinishedEvent(t *testing.T) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	_, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, okFree(0))
+	_, rel := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	<-started
 	rel()
 
@@ -618,21 +539,19 @@ func TestPullerCancelledEmitsNoFinishedEvent(t *testing.T) {
 	}
 }
 
-// A pull that gives up after the bounded disk-hold window emits
-// KindPullFinished (finish() is called from inside holdForDisk itself), not
-// KindPullAbandoned — the deadline-exceeded give-up is a real terminal
-// outcome, not an abandonment.
-func TestPullerDiskGiveUpEmitsFinishedNotAbandoned(t *testing.T) {
+// A pull that fails with a DiskHeadroomError has a result, so the puller emits
+// KindPullFinished and not KindPullAbandoned.
+func TestPullerHeadroomErrorEmitsFinishedNotAbandoned(t *testing.T) {
 	dir := t.TempDir()
 	cap := &eventCapture{}
 	attempt := func(ctx context.Context) (string, error) {
 		return "", &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
 	}
-	diskFree := func(string) (uint64, error) { return 1, nil } // never enough
-	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, diskFree)
+	sub, rel := testAcquireWithEvents(t, dir, cap.emit, attempt)
 	defer rel()
-	recvWithin(t, sub, 2*time.Second)
+	recvWithin(t, sub, time.Second)
 
+	time.Sleep(50 * time.Millisecond) // wait for run's deferred check, which runs after the result is sent
 	var finished, abandoned int
 	for _, e := range cap.all() {
 		switch e.Kind {
@@ -645,45 +564,4 @@ func TestPullerDiskGiveUpEmitsFinishedNotAbandoned(t *testing.T) {
 	if finished != 1 || abandoned != 0 {
 		t.Fatalf("finished=%d abandoned=%d, want exactly 1 finished, 0 abandoned", finished, abandoned)
 	}
-}
-
-// A pull cancelled WHILE holding for disk headroom (the last subscriber
-// leaves mid-hold, before the deadline) is abandoned, not finished — the
-// same no-fabricated-outcome rule as a cancellation mid-attempt.
-func TestPullerCancelledDuringDiskHoldEmitsAbandoned(t *testing.T) {
-	dir := t.TempDir()
-	cap := &eventCapture{}
-	holding := make(chan struct{})
-	var holdOnce sync.Once
-	attempt := func(ctx context.Context) (string, error) {
-		return "", &oci.DiskHeadroomError{Ref: "r", ImageBytes: 100, FreeBytes: 1}
-	}
-	diskFree := func(string) (uint64, error) {
-		holdOnce.Do(func() { close(holding) })
-		return 1, nil // never enough — stays in the hold until cancelled
-	}
-	_, rel := testAcquireWithEvents(t, dir, cap.emit, attempt, diskFree)
-	<-holding
-	rel()
-
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		var finished, abandoned int
-		for _, e := range cap.all() {
-			switch e.Kind {
-			case obs.KindPullFinished:
-				finished++
-			case obs.KindPullAbandoned:
-				abandoned++
-			}
-		}
-		if finished != 0 {
-			t.Fatalf("cancelled-during-hold pull emitted KindPullFinished, want KindPullAbandoned only")
-		}
-		if abandoned == 1 {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("cancellation during a disk hold did not emit exactly one KindPullAbandoned")
 }

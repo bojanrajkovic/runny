@@ -12,7 +12,7 @@ When the daemon starts, all slots in a pool need the same image at once. A lock 
 
 **runnyd sends a download error to every waiting slot at once.** Each slot then waits and retries as usual ([ADR-0004](0004-destroy-and-recycle-state-machine.md)). Many errors, such as network failures, go away by themselves.
 
-**runnyd handles a full disk like any other error.** Before it downloads the disk image, runnyd checks that the image will fit. If it won't, the download fails. The error includes the needed and free sizes, and `runnyctl status` and `runnyctl why` show it. After an operator frees space, each slot continues at its next retry.
+**runnyd handles a full disk like any other error.** Before it downloads the disk image, runnyd checks that the image will fit. If it won't, the download fails. `runnyctl status` shows that the slot is failing, and `runnyctl why` shows the full error with the needed and free sizes. After an operator frees space, each slot continues at its next retry.
 
 **The download stops when no slot is waiting for it.** Recycling one slot doesn't cancel it for the others.
 

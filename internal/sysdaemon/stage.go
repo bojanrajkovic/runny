@@ -3,7 +3,6 @@ package sysdaemon
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +16,7 @@ import (
 // KeyCopy is one distinct source key file → its in-home destination.
 type KeyCopy struct {
 	Src string // resolved absolute source (expanded from private_key_path)
-	Dst string // <homeDir>/<basename>, with a -<hash> suffix on basename collision
+	Dst string // <homeDir>/<basename>
 }
 
 // StagePlan is the fully-resolved staging decision: the config bytes to write
@@ -28,85 +27,52 @@ type StagePlan struct {
 	Keys   []KeyCopy // deduped by resolved source
 }
 
-// PlanStage computes the StagePlan without touching the filesystem. For each
-// pool's github.private_key_path it expands the path (absolute / relative to
-// cwd / ~ -> operatorHome), dedupes by resolved source, assigns
-// Dst = homeDir/basename(src) (a stable -<hash> suffix only when two DISTINCT
-// sources would collide on basename), and rewrites the RAW config bytes by
-// literal substring replacement of each authored path string with its Dst —
-// never a YAML remarshal, which would strip the schema modeline and comments.
-// A source already resolving inside homeDir is left alone (no copy, no
-// rewrite), so re-running install-daemon and authoring in-home paths directly
-// are both no-ops.
+// PlanStage returns the key files to copy and the config bytes to write.
+// stager.stage copies the keys and writes the config.
+//
+// PlanStage expands each pool's github.private_key_path. The path can be
+// absolute, relative to the working directory, or relative to operatorHome if it
+// starts with ~/. For each distinct key file outside homeDir, PlanStage adds one
+// KeyCopy whose Dst is homeDir/<basename>. If two different files have the same
+// basename, ignoring case, PlanStage returns an error, because one would
+// overwrite the other in homeDir. PlanStage also compares key files that are
+// already in homeDir.
+//
+// PlanStage replaces each authored path in the raw config bytes with the path of
+// its copy, because remarshaling the YAML would strip the schema modeline and
+// comments.
 func PlanStage(rawConfig []byte, cfg *home.Config, homeDir, operatorHome string) (StagePlan, error) {
-	// Pass 1: expand every pool's path, deduping by resolved source and
-	// splitting already-in-home sources (no copy) from ones needing a copy,
-	// grouped by basename so a same-basename collision renames every side —
-	// including an already-home file's basename, so a DISTINCT to-be-copied
-	// source can never be assigned that same plain name and silently
-	// overwrite it.
-	var order []string                               // distinct expanded sources needing a copy, in first-seen order
-	expandedByPool := make([]string, len(cfg.Pools)) // pool index -> its expanded source, reused in pass 3
-	byBasename := map[string][]string{}
-	dstBySrc := map[string]string{}
-	occupiedBasenames := map[string]bool{} // basenames already spoken for by an already-home file
-	seen := map[string]bool{}
-	for i, p := range cfg.Pools {
-		expanded, err := expandKeyPath(p.GitHub.PrivateKeyPath, operatorHome)
+	type source struct{ pool, path string }
+	byBasename := map[string]source{} // the last pool to use each lowercased basename
+	dstByRaw := map[string]string{}   // authored path -> path to write in the config
+	var keys []KeyCopy
+	for _, p := range cfg.Pools {
+		raw := p.GitHub.PrivateKeyPath
+		src, err := expandKeyPath(raw, operatorHome)
 		if err != nil {
 			return StagePlan{}, fmt.Errorf("pool %s: private_key_path: %w", p.Name, err)
 		}
-		expandedByPool[i] = expanded
-		if seen[expanded] {
-			continue
+		base := filepath.Base(src)
+		// macOS and Windows file systems ignore case by default, so App.pem would replace app.pem.
+		folded := strings.ToLower(base)
+		prev, taken := byBasename[folded]
+		if taken && filepath.Clean(prev.path) != filepath.Clean(src) {
+			return StagePlan{}, fmt.Errorf("pools %s and %s: private_key_path: %s and %s have the same file name, "+
+				"ignoring case, but install-daemon copies every key into one folder; rename one file and update that "+
+				"pool's private_key_path", prev.pool, p.Name, prev.path, src)
 		}
-		seen[expanded] = true
-		if filepath.Dir(expanded) == homeDir {
-			dstBySrc[expanded] = expanded // already in-home: no copy, no rewrite
-			occupiedBasenames[filepath.Base(expanded)] = true
-			continue
+		byBasename[folded] = source{p.Name, src}
+		dst := filepath.Join(homeDir, base)
+		if filepath.Dir(src) == homeDir {
+			dst = src // already in homeDir, so the install doesn't copy it
+		} else if !taken {
+			keys = append(keys, KeyCopy{Src: src, Dst: dst})
 		}
-		base := filepath.Base(expanded)
-		byBasename[base] = append(byBasename[base], expanded)
-		order = append(order, expanded)
+		dstByRaw[raw] = dst
 	}
 
-	// Pass 2: assign destinations for the to-be-copied sources — a lone
-	// source per basename keeps it plain UNLESS an already-home file already
-	// occupies that basename; two or more distinct sources sharing a
-	// basename (with or without an occupying already-home file) all get
-	// hashed names, so no one source silently wins the collision.
-	for base, srcs := range byBasename {
-		for _, src := range srcs {
-			if len(srcs) == 1 && !occupiedBasenames[base] {
-				dstBySrc[src] = filepath.Join(homeDir, base)
-			} else {
-				dstBySrc[src] = filepath.Join(homeDir, hashedBasename(base, src))
-			}
-		}
-	}
-	keys := make([]KeyCopy, 0, len(order))
-	for _, src := range order {
-		keys = append(keys, KeyCopy{Src: src, Dst: dstBySrc[src]})
-	}
-
-	// Pass 3: rewrite the raw bytes, replacing each DISTINCT authored path
-	// string with its resolved destination. Deduped by raw string (as
-	// authored, before expansion — two pools can author the same relative
-	// string from the same effective cwd) and replaced longest-first: a
-	// per-pool, arrival-order replacement would let one pool's authored
-	// string that happens to be a substring of another's (e.g. "app.pem"
-	// inside "keys/app.pem") corrupt the other's path before its own
-	// replacement runs. Longest-first guarantees a shorter string is never
-	// replaced while it is still embedded, unreplaced, inside a longer one.
-	dstByRaw := map[string]string{}
-	for i, p := range cfg.Pools {
-		raw := p.GitHub.PrivateKeyPath
-		if _, ok := dstByRaw[raw]; ok {
-			continue
-		}
-		dstByRaw[raw] = dstBySrc[expandedByPool[i]]
-	}
+	// Replace the longest authored paths first, because one path can contain
+	// another. Replacing "app.pem" first would corrupt "app.pem.d/key.pem".
 	raws := make([]string, 0, len(dstByRaw))
 	for raw := range dstByRaw {
 		raws = append(raws, raw)
@@ -142,17 +108,6 @@ func expandKeyPath(raw, operatorHome string) (string, error) {
 		}
 		return abs, nil
 	}
-}
-
-// hashedBasename renames base to "<stem>-<hash8><ext>", where hash8 is a short
-// stable hash of src — used only when two distinct sources collide on the same
-// basename. Stable across reinstalls (hashes the source path, not a pool name or
-// count), so a rerun assigns the same destination.
-func hashedBasename(base, src string) string {
-	ext := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
-	sum := sha256.Sum256([]byte(src))
-	return fmt.Sprintf("%s-%x%s", stem, sum[:4], ext)
 }
 
 // stageTestConfigTimeout limits how long an install waits for `-test-config`. The
